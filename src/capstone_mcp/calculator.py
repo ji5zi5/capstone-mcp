@@ -5,13 +5,35 @@ import ast
 import contextlib
 import re
 import sys
+from _ctypes import COMError
 from typing import Final, Literal
+
+from pywinauto.uia_defines import NoPatternInterfaceError
 
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.models import Control, Model, Snapshot
 
 CALCULATOR_TOGGLE_SUFFIX: Final = ".ObjNameCalculator"
 CALCULATOR_NAME: Final = "Calculator"
+CALC_TABLE_SUFFIX: Final = ".CalcEntryWidget"
+CALC_ADD_SUFFIX: Final = ".AddCalc"
+CALC_ACCEPT_SUFFIX: Final = ".AcceptCalc"
+CALC_FEEDBACK_SUFFIX: Final = ".CalcFeedback"
+_ROW_ALIGNMENT_TOLERANCE_PX: Final = 6
+_READY_FEEDBACKS: Final = frozenset({
+    "",
+    "expression empty",
+    "calculation variable awaiting definition.",
+})
+_UNRESOLVED_KEYWORDS: Final = (
+    "undefined",
+    "unknown",
+    "unresolved",
+    "not defined",
+    "unrecognized variable",
+    "missing variable",
+    "no measurement",
+)
 
 type CalculationStatus = Literal[
     "valid", "syntax_error", "unresolved_variable", "failed",
@@ -162,10 +184,250 @@ def _set_editor_value(app: Capstone, handle: int, control: Control, value: str) 
     node = app.control(control.ref)
     try:
         node.iface_value.SetValue(value)
-    except (AttributeError, RuntimeError):
+    except (AttributeError, RuntimeError, NoPatternInterfaceError, COMError):
         app.click(handle, control.ref, allow_foreground=True)
         app.keys(handle, "^a{BACKSPACE}")
         app.type_text(value)
+
+
+def _strip_bidi(text: str) -> str:
+    return text.replace("\u200e", "").replace("\u200f", "").strip()
+
+
+def _is_inside_bounds(inner: Control, outer: Control) -> bool:
+    cx = (inner.bounds.left + inner.bounds.right) // 2
+    cy = (inner.bounds.top + inner.bounds.bottom) // 2
+    return (
+        outer.bounds.left <= cx <= outer.bounds.right
+        and outer.bounds.top <= cy <= outer.bounds.bottom
+    )
+
+
+def _find_calc_entry_controls(
+    snapshot: Snapshot,
+) -> tuple[Control, Control, Control] | None:
+    """Locate Capstone 2.13+ CalcEntryWidget Table, AddCalc, and AcceptCalc."""
+    if snapshot.truncated:
+        msg = "Calculator window snapshot is incomplete; no editor can be selected."
+        raise AutomationError(msg)
+    tables = [
+        c for c in snapshot.controls
+        if c.visible and c.enabled and c.control_type == "Table"
+        and c.automation_id.endswith(CALC_TABLE_SUFFIX)
+    ]
+    adds = [
+        c for c in snapshot.controls
+        if c.visible and c.enabled and c.control_type == "Button"
+        and c.automation_id.endswith(CALC_ADD_SUFFIX)
+    ]
+    accepts = [
+        c for c in snapshot.controls
+        if c.visible and c.control_type == "Button"
+        and c.automation_id.endswith(CALC_ACCEPT_SUFFIX)
+    ]
+    if not tables and not adds and not accepts:
+        return None
+    if len(tables) != 1 or len(adds) != 1 or len(accepts) != 1:
+        msg = "Expected unique CalcEntryWidget, AddCalc, and AcceptCalc controls."
+        raise AutomationError(msg)
+    return tables[0], adds[0], accepts[0]
+
+
+def _activate_calc_button(app: Capstone, handle: int, ctrl: Control) -> None:
+    try:
+        node = app.control(ctrl.ref)
+        invoke = getattr(node, "iface_invoke", None)
+        if invoke is not None:
+            invoke.Invoke()
+            return
+    except (
+        AutomationError,
+        AttributeError,
+        RuntimeError,
+        NoPatternInterfaceError,
+        COMError,
+    ):
+        pass
+    app.click(handle, ctrl.ref, allow_foreground=True)
+
+
+def _find_table_formula_edit(snapshot: Snapshot, table_ctrl: Control) -> Control:
+    edits = [
+        c for c in snapshot.controls
+        if c.visible
+        and c.enabled
+        and c.control_type == "Edit"
+        and _is_inside_bounds(c, table_ctrl)
+    ]
+    if len(edits) != 1:
+        msg = "Expected exactly one active CalcEntryWidget formula editor."
+        raise AutomationError(msg)
+    return edits[0]
+
+
+def _is_committed_formula_item(item_name: str, calc_name: str) -> bool:
+    clean = _strip_bidi(item_name)
+    lhs, sep, _rhs = clean.partition("=")
+    return bool(sep and lhs.strip() == calc_name)
+
+
+def _classify_feedback(feedback_text: str) -> CalculationStatus | None:
+    lower = _strip_bidi(feedback_text).lower()
+    if lower in _READY_FEEDBACKS:
+        return None
+    if any(kw in lower for kw in _UNRESOLVED_KEYWORDS):
+        return "unresolved_variable"
+    return "syntax_error"
+
+
+def _find_row_unit_item(
+    controls: list[Control],
+    table_ctrl: Control,
+    formula_item: Control,
+) -> Control | None:
+    candidates = [
+        c for c in controls
+        if c.visible
+        and c.enabled
+        and c.control_type == "DataItem"
+        and _is_inside_bounds(c, table_ctrl)
+        and abs(c.bounds.top - formula_item.bounds.top) <= _ROW_ALIGNMENT_TOLERANCE_PX
+        and c.bounds.left >= formula_item.bounds.right - _ROW_ALIGNMENT_TOLERANCE_PX
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _apply_calc_entry_unit(
+    app: Capstone,
+    request: CreateCalculationRequest,
+    post_commit: Snapshot,
+    table_ctrl: Control,
+    formula_item: Control,
+) -> tuple[bool, str]:
+    unit_text = (request.unit or "").strip()
+    unit_item = _find_row_unit_item(post_commit.controls, table_ctrl, formula_item)
+    if unit_item is None:
+        return False, "Unit column cell not found in CalcEntryWidget row."
+    try:
+        _set_editor_value(app, request.handle, unit_item, unit_text)
+    except (AutomationError, COMError) as exc:
+        return False, f"Failed to write unit cell: {exc}"
+
+    after_unit = app.snapshot(request.handle, depth=24, limit=10_000)
+    unit_matches = [
+        c for c in after_unit.controls
+        if c.visible
+        and c.control_type == "DataItem"
+        and _is_inside_bounds(c, table_ctrl)
+        and abs(c.bounds.top - formula_item.bounds.top) <= _ROW_ALIGNMENT_TOLERANCE_PX
+        and c.bounds.left >= formula_item.bounds.right - _ROW_ALIGNMENT_TOLERANCE_PX
+        and _strip_bidi(c.name) == unit_text
+    ]
+    if unit_matches:
+        return True, f"Unit '{unit_text}' verified."
+    return False, f"Submitted unit '{unit_text}' was not reflected in the unit cell."
+
+
+def _submit_calc_entry(
+    app: Capstone,
+    request: CreateCalculationRequest,
+    snapshot: Snapshot,
+    entry_controls: tuple[Control, Control, Control],
+) -> CreateCalculationResult:
+    raw_expr = request.expression.strip()
+    calc_name = _parse_calculation_name(raw_expr)
+    table_ctrl, add_btn, _ = entry_controls
+    before_count = sum(
+        1 for c in snapshot.controls
+        if c.visible
+        and c.control_type == "DataItem"
+        and _is_inside_bounds(c, table_ctrl)
+        and _is_committed_formula_item(c.name, calc_name)
+    )
+    _activate_calc_button(app, request.handle, add_btn)
+
+    after_add = app.snapshot(request.handle, depth=24, limit=10_000)
+    refreshed = _find_calc_entry_controls(after_add)
+    if refreshed is None:
+        msg = "CalcEntryWidget disappeared after clicking AddCalc."
+        raise AutomationError(msg)
+    table_ctrl, _, _ = refreshed
+    edit_ctrl = _find_table_formula_edit(after_add, table_ctrl)
+    _set_editor_value(app, request.handle, edit_ctrl, raw_expr)
+
+    before_accept = app.snapshot(request.handle, depth=24, limit=10_000)
+    refreshed_accept = _find_calc_entry_controls(before_accept)
+    if refreshed_accept is None or not refreshed_accept[2].enabled:
+        msg = "AcceptCalc button is unavailable after entering formula."
+        raise AutomationError(msg)
+    _activate_calc_button(app, request.handle, refreshed_accept[2])
+
+    post = app.snapshot(request.handle, depth=24, limit=10_000)
+    post_controls = _find_calc_entry_controls(post)
+    post_table = post_controls[0] if post_controls else table_ctrl
+    feedback = next(
+        (
+            c.name.strip() for c in post.controls
+            if c.visible and c.automation_id.endswith(CALC_FEEDBACK_SUFFIX)
+        ),
+        "",
+    )
+    feedback_err = _classify_feedback(feedback)
+    if feedback_err is not None:
+        return CreateCalculationResult(
+            calculation_name=calc_name,
+            expression=raw_expr,
+            unit=request.unit,
+            status=feedback_err,
+            detail=f"Capstone reported '{feedback}' for calculation '{calc_name}'.",
+            verified=False,
+        )
+
+    committed_rows = [
+        c for c in post.controls
+        if c.visible
+        and c.control_type == "DataItem"
+        and _is_inside_bounds(c, post_table)
+        and _is_committed_formula_item(c.name, calc_name)
+    ]
+    if not committed_rows or len(committed_rows) <= before_count:
+        return CreateCalculationResult(
+            calculation_name=calc_name,
+            expression=raw_expr,
+            unit=request.unit,
+            status="failed",
+            detail=(
+                f"Calculation '{calc_name}' was submitted, but no committed row "
+                "was observed in CalcEntryWidget."
+            ),
+            verified=False,
+        )
+
+    target_row = committed_rows[-1]
+    if request.unit:
+        unit_ok, unit_detail = _apply_calc_entry_unit(
+            app, request, post, post_table, target_row,
+        )
+        return CreateCalculationResult(
+            calculation_name=calc_name,
+            expression=raw_expr,
+            unit=request.unit,
+            status="valid",
+            detail=(
+                f"Calculation '{calc_name}' committed in CalcEntryWidget. "
+                f"{unit_detail}"
+            ),
+            verified=unit_ok,
+        )
+
+    return CreateCalculationResult(
+        calculation_name=calc_name,
+        expression=raw_expr,
+        unit=None,
+        status="valid",
+        detail=f"Calculation '{calc_name}' committed and verified in CalcEntryWidget.",
+        verified=True,
+    )
 
 
 def _restore_calculator(app: Capstone, handle: int, *, failing: bool) -> None:
@@ -210,7 +472,7 @@ def create_calculation(
     calc_name = _parse_calculation_name(raw_expr)
 
     # 1. Inspect window and locate Calculator toggle
-    snapshot = app.snapshot(request.handle, depth=16, limit=10_000)
+    snapshot = app.snapshot(request.handle, depth=24, limit=10_000)
     toggle_ctrl = _find_calculator_toggle(snapshot)
     was_open = _is_calculator_open(app, toggle_ctrl)
 
@@ -222,11 +484,17 @@ def create_calculation(
 
     try:
         if opened_by_tool:
-            snapshot = app.snapshot(request.handle, depth=16, limit=10_000)
-        # 2. Locate formula editor and unit editor controls
-        formula_ctrl, _ = _find_editor_controls(
-            snapshot, require_unit=bool(request.unit),
-        )
+            snapshot = app.snapshot(request.handle, depth=24, limit=10_000)
+        # 2. Locate legacy formula editor or Capstone 2.13+ CalcEntryWidget
+        try:
+            formula_ctrl, _ = _find_editor_controls(
+                snapshot, require_unit=bool(request.unit),
+            )
+        except AutomationError:
+            calc_entry = _find_calc_entry_controls(snapshot)
+            if calc_entry is not None:
+                return _submit_calc_entry(app, request, snapshot, calc_entry)
+            raise
 
         # 3. Enter formula
         _set_editor_value(app, request.handle, formula_ctrl, raw_expr)

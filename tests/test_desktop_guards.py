@@ -2,7 +2,7 @@
 """Input and attachment preconditions that fail before touching Capstone."""
 
 from typing import TYPE_CHECKING, cast
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import psutil
 import pytest
@@ -302,3 +302,61 @@ def test_require_foreground_reports_zero_hwnd_as_inactive_desktop(
     monkeypatch.setattr(win32gui, "GetForegroundWindow", Mock(return_value=0))
     with pytest.raises(AutomationError, match="No interactive foreground window"):
         app.require_foreground()
+
+
+def test_dismiss_update_dialogs_invokes_remind_later_and_skips_install() -> None:
+    from capstone_mcp.models import Control, Snapshot  # noqa: PLC0415
+
+    app = Capstone()
+    app.pid = 7
+    stale_ref = Mock()
+    app.refs["keep:main"] = stale_ref
+    win_main = Window(handle=1, title="experiment.cap", process_id=7, bounds=BOUNDS)
+    win_upd = Window(handle=2, title="PASCO Software Update", process_id=7, bounds=BOUNDS)
+    app.windows = Mock(side_effect=[[win_main, win_upd], [win_main]])
+
+    btn_install = Control(
+        ref="ref:install", parent=None, name="Install Now", control_type="Button",
+        automation_id="", enabled=True, visible=True, bounds=BOUNDS,
+    )
+    btn_remind = Control(
+        ref="ref:remind", parent=None, name="Remind Me Later", control_type="Button",
+        automation_id="", enabled=True, visible=True, bounds=BOUNDS,
+    )
+    app.snapshot = Mock(return_value=Snapshot(
+        window=win_upd, controls=[btn_install, btn_remind], truncated=False,
+    ))
+    install_node = Mock()
+    remind_node = Mock()
+    app.control = Mock(side_effect=lambda ref: remind_node if ref == "ref:remind" else install_node)
+
+    with patch("capstone_mcp.desktop.psutil.pid_exists", return_value=True):
+        dismissed = app.dismiss_update_dialogs()
+
+    assert dismissed == 1
+    remind_node.iface_invoke.Invoke.assert_called_once()
+    install_node.iface_invoke.Invoke.assert_not_called()
+    assert app.refs.get("keep:main") is stale_ref
+
+
+def test_focus_window_dismisses_software_update_before_retrying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, activate = _blocked_app(monkeypatch)
+    app.pid = 7
+    monkeypatch.setattr(win32gui, "IsWindowEnabled", Mock(return_value=True))
+    monkeypatch.setattr(win32gui, "GetForegroundWindow", Mock(side_effect=[99, MAIN, MAIN]))
+    monkeypatch.setattr(
+        win32gui,
+        "GetWindowText",
+        Mock(side_effect=["PASCO Software Update", "experiment.cap"]),
+    )
+    monkeypatch.setattr(
+        win32process, "GetWindowThreadProcessId", Mock(return_value=(1, 7)),
+    )
+    app.dismiss_update_dialogs = Mock(return_value=1)
+
+    _ = app.focus_window(MAIN)
+
+    app.dismiss_update_dialogs.assert_called_once()
+    assert activate.call_count == 2

@@ -120,12 +120,32 @@ def create_table(
         allow_foreground=True,
     )
 
+    # Verify Table visibility in UIA after palette double-click
+    post_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+    verified = False
     t_name = request.table_name or "Table"
+    if not post_snap.truncated:
+        try:
+            table_ctrl = _find_table_control(post_snap.controls, request.table_name)
+        except AutomationError:
+            verified = False
+        else:
+            verified = True
+            t_name = request.table_name or table_ctrl.name or "Table"
+
+    detail = (
+        f"Table display '{t_name}' created."
+        if verified
+        else (
+            f"Table display '{t_name}' requested, but no distinct Table widget "
+            "was exposed in UIA PageView."
+        )
+    )
     return CreateTableResult(
         created=True,
         table_name=t_name,
-        verified=True,
-        detail=f"Table display '{t_name}' created.",
+        verified=verified,
+        detail=detail,
     )
 
 

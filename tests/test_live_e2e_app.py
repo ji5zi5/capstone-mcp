@@ -39,7 +39,6 @@ from capstone_mcp.displays.workbook import add_page
 from capstone_mcp.file_workflows import export_data, open_experiment, save_experiment
 from capstone_mcp.graphs import read_saved_graph
 from capstone_mcp.graphs.inspection import read_graph
-from capstone_mcp.models import Action
 from capstone_mcp.reports import generate_report
 from capstone_mcp.runs import DeleteRunRequest, delete_run
 
@@ -58,7 +57,6 @@ MIN_WORKBOOK_WIDTH_PX: Final = 600
 STARTUP_TIMEOUT_S: Final = 35.0
 UPDATE_SETTLE_WITH_DISMISS_S: Final = 2.0
 UPDATE_SETTLE_QUIET_S: Final = 6.0
-UPDATE_UNSAFE_BUTTON_WORDS: Final = ("download", "install", "update", "yes", "ok")
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32"
@@ -107,46 +105,6 @@ def _window_size(win: Window) -> tuple[int, int]:
     return win.bounds.right - win.bounds.left, win.bounds.bottom - win.bounds.top
 
 
-def _invoke_safe_dialog_button(app: Capstone, ctrl_ref: str) -> bool:
-    """Prefer UIA InvokePattern over pointer clicks so focus races never hit Download."""
-    with suppress(Exception):
-        node = app.control(ctrl_ref)
-        iface = getattr(node, "iface_invoke", None)
-        if iface is not None:
-            iface.Invoke()
-            return True
-    with suppress(AutomationError):
-        app.act(ctrl_ref, Action.INVOKE)
-        return True
-    return False
-
-
-def _dismiss_update_dialogs(app: Capstone) -> bool:
-    dismissed = False
-    for win in app.windows():
-        if "update" not in win.title.casefold():
-            continue
-        snap = app.snapshot(win.handle, 8, 500)
-        buttons = [
-            ctrl for ctrl in snap.controls
-            if ctrl.control_type == "Button" and ctrl.enabled and ctrl.visible
-        ]
-        safe_targets: list[tuple[int, str]] = []
-        for ctrl in buttons:
-            cname = " ".join(ctrl.name.casefold().split())
-            if any(word in cname for word in UPDATE_UNSAFE_BUTTON_WORDS):
-                continue
-            if cname == "remind me later":
-                safe_targets.append((0, ctrl.ref))
-            elif cname in {"later", "skip", "close", "닫기"}:
-                safe_targets.append((1, ctrl.ref))
-        for _, ref in sorted(safe_targets):
-            if _invoke_safe_dialog_button(app, ref):
-                dismissed = True
-                break
-    return dismissed
-
-
 def _wait_for_workbook_window(
     app: Capstone,
     *,
@@ -157,7 +115,7 @@ def _wait_for_workbook_window(
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if dismiss_modals:
-            _dismiss_update_dialogs(app)
+            _ = app.dismiss_update_dialogs()
         candidates = [
             w for w in app.windows()
             if ".cap" in w.title.casefold()
@@ -206,7 +164,7 @@ def interactive_capstone() -> Iterator[tuple[Capstone, int]]:
             if any("update" in w.title.casefold() for w in app.windows()):
                 saw_update = True
                 clear_since = None
-                _ = _dismiss_update_dialogs(app)
+                _ = app.dismiss_update_dialogs()
             else:
                 if clear_since is None:
                     clear_since = time.monotonic()
@@ -263,6 +221,68 @@ def test_live_e2e_launch_uia_modals_guards_and_leak_stability(
         assert loop_snap.controls
     assert proc.num_handles() - base_handles < 500
     assert proc.memory_info().rss - base_rss < 80 * 1024 * 1024
+
+
+def test_live_e2e_uia_update_dismiss_and_calculator(
+    live_capstone: tuple[Capstone, int],
+) -> None:
+    app, handle = live_capstone
+    # Give delayed PASCO Software Update modal a moment to appear, then dismiss safely.
+    time.sleep(2.5)
+    _ = app.dismiss_update_dialogs()
+    assert not any("update" in w.title.casefold() for w in app.windows())
+
+    snap = app.snapshot(handle, 16, 10_000)
+    calc_toggle = next(
+        c for c in snap.controls if c.automation_id.endswith(".ObjNameCalculator")
+    )
+    app.control(calc_toggle.ref).iface_toggle.Toggle()
+    try:
+        valid = create_calculation(
+            app,
+            CreateCalculationRequest(
+                handle=handle,
+                expression="e2e_live = 2 * 3 + 1",
+                unit="m/s",
+                allow_foreground=True,
+                keep_open=True,
+            ),
+        )
+        assert valid.calculation_name == "e2e_live"
+        assert valid.status == "valid"
+        assert valid.verified is True
+        assert valid.unit == "m/s"
+
+        symbolic = create_calculation(
+            app,
+            CreateCalculationRequest(
+                handle=handle,
+                expression="e2e_sym = unknown_var_xyz + 1",
+                allow_foreground=True,
+                keep_open=True,
+            ),
+        )
+        assert symbolic.status == "valid"
+        assert symbolic.verified is True
+
+        invalid = create_calculation(
+            app,
+            CreateCalculationRequest(
+                handle=handle,
+                expression="e2e_bad = sin()",
+                allow_foreground=True,
+                keep_open=True,
+            ),
+        )
+        assert invalid.verified is False
+        assert invalid.status == "syntax_error"
+    finally:
+        close_snap = app.snapshot(handle, 16, 10_000)
+        toggle_ctrl = next(
+            c for c in close_snap.controls
+            if c.automation_id.endswith(".ObjNameCalculator")
+        )
+        app.control(toggle_ctrl.ref).iface_toggle.Toggle()
 
 
 def test_live_e2e_official_cap_corpus_and_stdio_mcp_roundtrip(
@@ -409,16 +429,14 @@ def test_live_e2e_interactive_displays_and_calculator(
                 handle=handle, expression="bad = (1 + 2", allow_foreground=True,
             ),
         )
-    # Capstone 2.13.4 uses CalcEntryWidget table without an identified formula Edit:
-    # verify fail-closed safety and clean Calculator drawer restore.
-    try:
-        calc = create_calculation(
-            app,
-            CreateCalculationRequest(
-                handle=handle, expression="e2e_val = 2 * 3 + 1", allow_foreground=True,
-            ),
-        )
-        assert calc.calculation_name == "e2e_val"
-    except AutomationError as exc:
-        if "formula editor" not in str(exc).lower():
-            pytest.fail(f"Unexpected create_calculation error: {exc}")
+    # Capstone 2.13.4 uses CalcEntryWidget table: verify valid commit and unit roundtrip.
+    calc = create_calculation(
+        app,
+        CreateCalculationRequest(
+            handle=handle, expression="e2e_val = 2 * 3 + 1", unit="m/s",
+            allow_foreground=True,
+        ),
+    )
+    assert calc.calculation_name == "e2e_val"
+    assert calc.status == "valid"
+    assert calc.verified is True

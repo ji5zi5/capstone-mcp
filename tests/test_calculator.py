@@ -223,3 +223,167 @@ def test_create_calculation_submission_is_not_verified_success() -> None:
         "KE = 0.5 * [m] * [v]^2",
     )
     mock_unit_node.iface_value.SetValue.assert_called_once_with("J")
+
+
+def _calc_entry_controls(
+    *,
+    edit_open: bool = False,
+    feedback: str = "Expression empty",
+    rows: list[tuple[str, str]] | None = None,
+) -> list[Control]:
+    base = [
+        Control(
+            ref="ref:calc_btn", parent=None, name="Calculator", control_type="CheckBox",
+            automation_id="Workbook.PageToolPalette.ObjNameCalculator",
+            enabled=True, visible=True, bounds=Bounds(left=10, top=600, right=130, bottom=700),
+        ),
+        Control(
+            ref="ref:add_calc", parent=None, name="New", control_type="Button",
+            automation_id="Workbook.CalculatorTool.CalcMainToolsFrame.AddCalc",
+            enabled=True, visible=True, bounds=Bounds(left=150, top=346, right=302, bottom=388),
+        ),
+        Control(
+            ref="ref:accept_calc", parent=None, name="Accept", control_type="Button",
+            automation_id="Workbook.CalculatorTool.CalcMainToolsFrame.AcceptCalc",
+            enabled=True, visible=True, bounds=Bounds(left=476, top=346, right=640, bottom=388),
+        ),
+        Control(
+            ref="ref:calc_table", parent=None, name="", control_type="Table",
+            automation_id="Workbook.CalculatorTool.CalcContainerFrame.CalcEntryWidget",
+            enabled=True, visible=True, bounds=Bounds(left=150, top=394, right=1028, bottom=674),
+        ),
+        Control(
+            ref="ref:calc_fb", parent=None, name=feedback, control_type="Text",
+            automation_id="Workbook.CalculatorTool.CalcExpressionFrame.CalcFeedback",
+            enabled=True, visible=True, bounds=Bounds(left=152, top=676, right=1026, bottom=702),
+        ),
+    ]
+    if edit_open:
+        base.append(
+            Control(
+                ref="ref:row_edit", parent="ref:calc_table", name="", control_type="Edit",
+                automation_id="", enabled=True, visible=True,
+                bounds=Bounds(left=184, top=440, right=896, bottom=482),
+            ),
+        )
+    for idx, (formula_text, unit_text) in enumerate(rows or []):
+        top = 440 + idx * 44
+        base.append(
+            Control(
+                ref=f"ref:row_f:{idx}", parent="ref:calc_table", name=formula_text,
+                control_type="DataItem", automation_id="", enabled=True, visible=True,
+                bounds=Bounds(left=180, top=top, right=892, bottom=top + 42),
+            ),
+        )
+        base.append(
+            Control(
+                ref=f"ref:row_u:{idx}", parent="ref:calc_table", name=unit_text,
+                control_type="DataItem", automation_id="", enabled=True, visible=True,
+                bounds=Bounds(left=894, top=top, right=1026, bottom=top + 42),
+            ),
+        )
+    return base
+
+
+def test_create_calculation_calc_entry_widget_valid_and_unit() -> None:
+    app = Capstone()
+    mock_window = Window(
+        handle=100, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=1200, bottom=900),
+    )
+    app.windows = MagicMock(return_value=[mock_window])
+    step = 0
+
+    def mock_snapshot(*_args: object, **_kwargs: object) -> Snapshot:
+        nonlocal step
+        step += 1
+        if step == 1:
+            ctrls = _calc_entry_controls(edit_open=False, rows=[])
+        elif step in (2, 3):
+            ctrls = _calc_entry_controls(
+                edit_open=True, feedback="Calculation variable awaiting definition.",
+            )
+        elif step == 4:
+            ctrls = _calc_entry_controls(
+                edit_open=False, feedback="Expression empty",
+                rows=[("\u200ee2e_u\u200e= 2 * 3", "units")],
+            )
+        else:
+            ctrls = _calc_entry_controls(
+                edit_open=False, feedback="Expression empty",
+                rows=[("\u200ee2e_u\u200e= 2 * 3", "m/s")],
+            )
+        return Snapshot(window=mock_window, controls=ctrls, truncated=False)
+
+    app.snapshot = mock_snapshot
+    app.click = MagicMock()
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 1
+    add_node = MagicMock()
+    accept_node = MagicMock()
+    edit_node = MagicMock()
+    unit_node = MagicMock()
+    mapping = {
+        "ref:calc_btn": toggle_node,
+        "ref:add_calc": add_node,
+        "ref:accept_calc": accept_node,
+        "ref:row_edit": edit_node,
+        "ref:row_u:0": unit_node,
+    }
+    app.control = MagicMock(side_effect=mapping.__getitem__)
+
+    result = create_calculation(
+        app, CreateCalculationRequest(handle=100, expression="e2e_u = 2 * 3", unit="m/s"),
+    )
+    assert result.calculation_name == "e2e_u"
+    assert result.status == "valid"
+    assert result.verified is True
+    assert result.unit == "m/s"
+    add_node.iface_invoke.Invoke.assert_called_once()
+    edit_node.iface_value.SetValue.assert_called_once_with("e2e_u = 2 * 3")
+    accept_node.iface_invoke.Invoke.assert_called_once()
+    unit_node.iface_value.SetValue.assert_called_once_with("m/s")
+
+
+@pytest.mark.parametrize(
+    ("feedback", "expected_status"),
+    [
+        ("Operator missing right argument", "syntax_error"),
+        ("Unknown variable 'missing_x'", "unresolved_variable"),
+    ],
+)
+def test_create_calculation_calc_entry_widget_classifies_feedback(
+    feedback: str, expected_status: str,
+) -> None:
+    app = Capstone()
+    mock_window = Window(
+        handle=100, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=1200, bottom=900),
+    )
+    app.windows = MagicMock(return_value=[mock_window])
+    step = 0
+
+    def mock_snapshot(*_args: object, **_kwargs: object) -> Snapshot:
+        nonlocal step
+        step += 1
+        if step == 1:
+            ctrls = _calc_entry_controls()
+        elif step in (2, 3):
+            ctrls = _calc_entry_controls(edit_open=True)
+        else:
+            ctrls = _calc_entry_controls(feedback=feedback, rows=[("\u200ebad\u200e= 1 + * 2", "units")])
+        return Snapshot(window=mock_window, controls=ctrls, truncated=False)
+
+    app.snapshot = mock_snapshot
+    app.click = MagicMock()
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 1
+    nodes = {"ref:calc_btn": toggle_node}
+    app.control = MagicMock(side_effect=lambda ref: nodes.get(ref, MagicMock()))
+
+    result = create_calculation(
+        app, CreateCalculationRequest(handle=100, expression="bad = x + y"),
+    )
+    assert result.status == expected_status
+    assert result.verified is False
+    assert feedback in result.detail

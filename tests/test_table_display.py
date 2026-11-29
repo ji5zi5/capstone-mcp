@@ -84,13 +84,25 @@ def test_create_table_success() -> None:
         visible=True,
         bounds=Bounds(left=10, top=100, right=60, bottom=130),
     )
-    app.snapshot = MagicMock(
-        return_value=Snapshot(
-            window=mock_win,
-            controls=[table_item],
-            truncated=False,
-        ),
+    table_ctrl = Control(
+        ref="ref:table_widget",
+        parent=None,
+        name="Table 1",
+        control_type="Table",
+        automation_id="TableDisplay",
+        enabled=True,
+        visible=True,
+        bounds=Bounds(left=100, top=100, right=400, bottom=300),
     )
+    step = 0
+
+    def mock_snapshot(*_args: object, **_kwargs: object) -> Snapshot:
+        nonlocal step
+        step += 1
+        ctrls = [table_item] if step == 1 else [table_item, table_ctrl]
+        return Snapshot(window=mock_win, controls=ctrls, truncated=False)
+
+    app.snapshot = mock_snapshot
     app.click = MagicMock()
 
     display_res = manage_display(
@@ -104,11 +116,42 @@ def test_create_table_success() -> None:
     assert isinstance(display_res.create_table, CreateTableResult)
     result = display_res.create_table
     assert result.created is True
-    assert result.table_name == "Table"
+    assert result.table_name == "Table 1"
     assert result.verified is True
     app.click.assert_called_once_with(
         100, "ref:table_palette", double=True, allow_foreground=True,
     )
+
+
+def test_create_table_reports_unverified_when_uia_hides_table() -> None:
+    app = Capstone()
+    mock_win = _mock_window()
+    table_item = Control(
+        ref="ref:table_palette",
+        parent=None,
+        name="Table",
+        control_type="Text",
+        automation_id="Palette.ObjNameTable",
+        enabled=True,
+        visible=True,
+        bounds=Bounds(left=10, top=100, right=60, bottom=130),
+    )
+    app.snapshot = MagicMock(
+        return_value=Snapshot(window=mock_win, controls=[table_item], truncated=False),
+    )
+    app.click = MagicMock()
+
+    display_res = manage_display(
+        app,
+        DisplayRequest(
+            action=DisplayAction.CREATE_TABLE,
+            create_table=CreateTableRequest(handle=100),
+        ),
+    )
+    assert isinstance(display_res.create_table, CreateTableResult)
+    assert display_res.create_table.created is True
+    assert display_res.create_table.verified is False
+    assert "PageView" in display_res.create_table.detail
 
 
 def test_set_table_columns_validates_inputs() -> None:

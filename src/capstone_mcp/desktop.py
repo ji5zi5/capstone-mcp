@@ -61,6 +61,15 @@ SHADOW_CLASS: Final = "SysShadow"
 GA_ROOT: Final = 2
 GWL_STYLE: Final = -16
 WS_CAPTION: Final = 0x00C00000
+UPDATE_WINDOW_TITLE_FRAGMENT: Final = "software update"
+UPDATE_SAFE_BUTTON_WORDS: Final = (
+    "remind me later",
+    "remind",
+    "later",
+    "닫기",
+    "close",
+)
+UPDATE_UNSAFE_BUTTON_WORDS: Final = ("download", "install", "update", "yes", "ok")
 
 
 class AutomationError(RuntimeError):
@@ -179,6 +188,8 @@ class Capstone:
                 )
         self.pid = app.process
         self.refs.clear()
+        if launch:
+            _ = self.dismiss_update_dialogs()
         return self.windows()
 
     def windows(self) -> list[Window]:
@@ -346,11 +357,94 @@ class Capstone:
         )
         raise AutomationError(msg)
 
+    @staticmethod
+    def _select_safe_update_button(controls: list[Control]) -> Control | None:
+        safe_buttons = [
+            c for c in controls
+            if c.visible
+            and c.enabled
+            and c.control_type == "Button"
+            and not any(bad in c.name.lower() for bad in UPDATE_UNSAFE_BUTTON_WORDS)
+        ]
+        for keyword in UPDATE_SAFE_BUTTON_WORDS:
+            target = next(
+                (b for b in safe_buttons if keyword in b.name.lower()),
+                None,
+            )
+            if target is not None:
+                return target
+        return None
+
+    def _dismiss_single_update_window(self, handle: int) -> bool:
+        try:
+            snap = self.snapshot(handle, depth=12, limit=500)
+        except AutomationError:
+            return False
+        target = self._select_safe_update_button(snap.controls)
+        if target is None:
+            return False
+        try:
+            node = self.control(target.ref)
+            invoke = getattr(node, "iface_invoke", None)
+            if invoke is not None:
+                invoke.Invoke()
+                return True
+        except (
+            AutomationError,
+            AttributeError,
+            RuntimeError,
+            NoPatternInterfaceError,
+            COMError,
+            OSError,
+        ):
+            return False
+        return False
+
+    def dismiss_update_dialogs(self, *, max_passes: int = 3) -> int:
+        """Safely dismiss delayed PASCO Software Update prompts without installing.
+
+        Inspects visible windows owned by ``self.pid`` whose title contains
+        ``Software Update``, explicitly skips any download/install/accept buttons,
+        and invokes ``Remind Me Later`` (or close) via UIA without mouse input.
+        """
+        if self.pid is None or not psutil.pid_exists(self.pid):
+            return 0
+        saved_refs = self.refs.copy()
+        dismissed = 0
+        try:
+            for _ in range(max_passes):
+                update_windows = [
+                    w for w in self.windows()
+                    if UPDATE_WINDOW_TITLE_FRAGMENT in (w.title or "").lower()
+                ]
+                if not update_windows:
+                    break
+                acted = False
+                for win in update_windows:
+                    if self._dismiss_single_update_window(win.handle):
+                        dismissed += 1
+                        acted = True
+                if not acted:
+                    break
+        finally:
+            self.refs = saved_refs
+        return dismissed
+
     def focus_window(self, handle: int) -> UIAWrapper:
         """Activate the native HWND; UIA SetFocus alone may not activate Qt."""
         window = self.window(handle)
         self.require_input_ready(handle)
         _focus_hwnd(handle)
+        fg = win32gui.GetForegroundWindow()
+        if (
+            fg
+            and self.pid is not None
+            and win32process.GetWindowThreadProcessId(fg)[1] == self.pid
+            and UPDATE_WINDOW_TITLE_FRAGMENT
+            in (win32gui.GetWindowText(fg) or "").lower()
+            and self.dismiss_update_dialogs() > 0
+        ):
+            _focus_hwnd(handle)
         self.require_foreground()
         return window
 

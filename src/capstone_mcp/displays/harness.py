@@ -33,6 +33,16 @@ PALETTE_ITEM_CONTROL_TYPES: Final[tuple[str, ...]] = (
     "TreeItem",
     "Custom",
 )
+DISPLAY_PALETTE_GROUP_IDS: Final[dict[str, str]] = {
+    "graph": "CSLineGraph",
+    "table": "CSDataTable",
+    "digits": "CSDataDigits",
+    "scope": "CSScope",
+    "fft": "CSSpectralAnalyzer",
+    "meter": "CSDataMeter",
+    "bar meter": "CSBarMeter",
+    "histogram": "CSHistogramDisplay",
+}
 
 
 def center_coords(bounds: Bounds) -> tuple[int, int]:
@@ -127,6 +137,19 @@ def is_within_bounds(inner: Control, outer: Control) -> bool:
     )
 
 
+def _match_palette_group(controls: list[Control], target_lower: str) -> Control | None:
+    if group_id := DISPLAY_PALETTE_GROUP_IDS.get(target_lower):
+        for ctrl in controls:
+            if (
+                ctrl.visible
+                and ctrl.enabled
+                and ctrl.control_type == "Group"
+                and ctrl.automation_id == group_id
+            ):
+                return ctrl
+    return None
+
+
 def find_palette_item(
     controls: list[Control],
     target_name: str,
@@ -134,6 +157,16 @@ def find_palette_item(
 ) -> Control:
     """Find a display item in the Displays palette panel."""
     target_lower = target_name.strip().lower()
+    if suffix:
+        for ctrl in controls:
+            if (
+                ctrl.visible
+                and ctrl.enabled
+                and ctrl.control_type in PALETTE_ITEM_CONTROL_TYPES
+                and ctrl.automation_id.endswith(suffix)
+            ):
+                return ctrl
+
     for ctrl in controls:
         if not (ctrl.visible and ctrl.enabled):
             continue
@@ -143,12 +176,13 @@ def find_palette_item(
         cname_lower = ctrl.name.strip().lower()
         aid_lower = ctrl.automation_id.lower()
 
-        if suffix and ctrl.automation_id.endswith(suffix):
-            return ctrl
         if cname_lower == target_lower or target_lower in cname_lower:
             return ctrl
         if target_lower in aid_lower:
             return ctrl
+
+    if grouped := _match_palette_group(controls, target_lower):
+        return grouped
 
     msg = f"Expected {target_name} display palette item not found in window snapshot."
     raise AutomationError(msg)

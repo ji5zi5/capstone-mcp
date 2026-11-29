@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+
+from pywinauto.uia_defines import NoPatternInterfaceError
 
 from capstone_mcp.desktop import AutomationError, Capstone
-from capstone_mcp.displays.harness import click_control
+from capstone_mcp.displays.harness import click_control, set_control_value
 from capstone_mcp.displays.models import (
     ADD_PAGE_SUFFIX,
     LAYOUT_AREAS,
@@ -20,7 +22,9 @@ from capstone_mcp.displays.models import (
 )
 
 if TYPE_CHECKING:
-    from capstone_mcp.models import Control
+    from capstone_mcp.models import Control, Snapshot
+
+TAB_INLINE_EDIT_TOLERANCE_PX: Final = 30
 
 
 def _find_add_page_button(controls: list[Control]) -> Control:
@@ -40,25 +44,76 @@ def _find_add_page_button(controls: list[Control]) -> Control:
     raise AutomationError(msg)
 
 
+def _find_tab_by_index_or_id(
+    controls: list[Control],
+    original: Control,
+    page_index: int | None,
+) -> Control | None:
+    tabs = [c for c in controls if c.visible and c.control_type == "TabItem"]
+    if original.automation_id:
+        match = next(
+            (c for c in tabs if c.automation_id == original.automation_id),
+            None,
+        )
+        if match is not None:
+            return match
+    if page_index is not None and 0 <= page_index < len(tabs):
+        return tabs[page_index]
+    return next((c for c in tabs if c.name == original.name), None)
+
+
 def _rename_page_tab(
     app: Capstone,
     handle: int,
     tab_ctrl: Control,
     title: str,
-) -> None:
-    """Rename a page tab via ValuePattern or inline keyboard edit."""
+    *,
+    page_index: int | None = None,
+) -> Snapshot | None:
+    """Rename a page tab via ValuePattern, verifying change before skipping fallback."""
     node = app.control(tab_ctrl.ref)
-    with contextlib.suppress(AttributeError, RuntimeError):
+    value_tried = False
+    with contextlib.suppress(AttributeError, RuntimeError, NoPatternInterfaceError):
         node.iface_value.SetValue(title)
-        return
+        value_tried = True
 
-    # Fallback inline rename
-    click_control(app, handle, tab_ctrl, allow_foreground=True)
+    if value_tried:
+        check = app.snapshot(handle, depth=16, limit=10_000)
+        if not check.truncated and any(
+            c.visible and c.control_type == "TabItem" and c.name == title
+            for c in check.controls
+        ):
+            return check
+        refreshed = _find_tab_by_index_or_id(check.controls, tab_ctrl, page_index)
+        if refreshed is None:
+            return check
+        tab_ctrl = refreshed
+
+    # Fallback inline rename: double-click tab, prefer inline Edit if one appears.
+    click_control(app, handle, tab_ctrl, double=True, allow_foreground=True)
+    after_dbl = app.snapshot(handle, depth=16, limit=10_000)
+    inline_edit = next(
+        (
+            c for c in after_dbl.controls
+            if c.visible
+            and c.enabled
+            and c.control_type == "Edit"
+            and abs(c.bounds.top - tab_ctrl.bounds.top) <= TAB_INLINE_EDIT_TOLERANCE_PX
+        ),
+        None,
+    )
+    if inline_edit is not None:
+        set_control_value(app, handle, inline_edit, title)
+        if hasattr(app, "keys"):
+            _ = app.keys(handle, "{ENTER}", allow_foreground=True)
+        return None
+
     if hasattr(app, "keys"):
         _ = app.keys(handle, "{F2}", allow_foreground=True)
         _ = app.keys(handle, "^a", allow_foreground=True)
         _ = app.type_text(title)
         _ = app.keys(handle, "{ENTER}", allow_foreground=True)
+    return None
 
 
 def add_page(
@@ -99,8 +154,11 @@ def add_page(
             "New workbook page was not uniquely observed; no existing tab was renamed."
         )
         raise AutomationError(msg)
-    _rename_page_tab(app, request.handle, candidates[0], clean_title)
-    verification = app.snapshot(request.handle, depth=16, limit=10_000)
+    verification = _rename_page_tab(
+        app, request.handle, candidates[0], clean_title, page_index=page_index,
+    )
+    if verification is None:
+        verification = app.snapshot(request.handle, depth=16, limit=10_000)
     verified = not verification.truncated and any(
         c.visible and c.control_type == "TabItem" and c.name == clean_title
         for c in verification.controls

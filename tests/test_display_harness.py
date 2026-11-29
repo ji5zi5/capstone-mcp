@@ -253,3 +253,14 @@ def test_display_harness_class_interface() -> None:
     harness.click(100, ctrl)
     app.click.assert_called_once_with(100, "ref:c", allow_foreground=True)
     assert harness.is_within_bounds(ctrl, ctrl) is True
+
+
+def test_find_palette_item_falls_back_to_display_group_on_localized_labels() -> None:
+    controls = [
+        _make_control("ref:grp_tbl", "", control_type="Group", automation_id="CSDataTable"),
+        _make_control("ref:txt_tbl", "표", control_type="Text", automation_id=""),
+        _make_control("ref:grp_dig", "", control_type="Group", automation_id="CSDataDigits"),
+        _make_control("ref:txt_dig", "숫자", control_type="Text", automation_id=""),
+    ]
+    assert find_palette_item(controls, "Table", ".ObjNameTable").ref == "ref:grp_tbl"
+    assert find_palette_item(controls, "Digits", ".ObjNameDigits").ref == "ref:grp_dig"

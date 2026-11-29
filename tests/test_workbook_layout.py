@@ -132,6 +132,80 @@ def test_add_page_success() -> None:
     tab2_node.iface_value.SetValue.assert_called_once_with("Experiment Results")
 
 
+def test_add_page_falls_back_when_qt_tab_ignores_set_value() -> None:
+    app = Capstone()
+    mock_win = _make_window()
+
+    tab1 = Control(
+        ref="ref:tab1", parent=None, name="Page #1",
+        control_type="TabItem", automation_id="",
+        enabled=True, visible=True,
+        bounds=Bounds(left=10, top=10, right=80, bottom=35),
+    )
+    add_btn = Control(
+        ref="ref:add_btn", parent=None, name="Add Page",
+        control_type="Button", automation_id="",
+        enabled=True, visible=True,
+        bounds=Bounds(left=85, top=10, right=110, bottom=35),
+    )
+    tab2 = Control(
+        ref="ref:tab2", parent=None, name="Page #2",
+        control_type="TabItem", automation_id="",
+        enabled=True, visible=True,
+        bounds=Bounds(left=85, top=10, right=155, bottom=35),
+    )
+    inline_edit = Control(
+        ref="ref:tab_edit", parent=None, name="",
+        control_type="Edit", automation_id="",
+        enabled=True, visible=True,
+        bounds=Bounds(left=86, top=12, right=154, bottom=34),
+    )
+
+    step = 0
+
+    def mock_snapshot(*_args: object, **_kwargs: object) -> Snapshot:
+        nonlocal step
+        step += 1
+        if step == 1:
+            return Snapshot(window=mock_win, controls=[tab1, add_btn], truncated=False)
+        if step in (2, 3):
+            return Snapshot(window=mock_win, controls=[tab1, tab2, add_btn], truncated=False)
+        if step == 4:
+            return Snapshot(
+                window=mock_win,
+                controls=[tab1, tab2, inline_edit, add_btn],
+                truncated=False,
+            )
+        return Snapshot(
+            window=mock_win,
+            controls=[tab1, tab2.model_copy(update={"name": "Custom Page"}), add_btn],
+            truncated=False,
+        )
+
+    app.snapshot = mock_snapshot
+    app.click = MagicMock()
+    app.keys = MagicMock()
+    tab_node = MagicMock()
+    edit_node = MagicMock()
+    app.control = MagicMock(
+        side_effect=lambda ref: edit_node if ref == "ref:tab_edit" else tab_node,
+    )
+
+    display_res = manage_display(
+        app,
+        DisplayRequest(
+            action=DisplayAction.ADD_PAGE,
+            add_page=AddPageRequest(handle=100, title="Custom Page"),
+        ),
+    )
+    assert isinstance(display_res.add_page, AddPageResult)
+    assert display_res.add_page.verified is True
+    assert app.click.call_count == 2
+    app.click.assert_called_with(100, "ref:tab2", double=True, allow_foreground=True)
+    edit_node.iface_value.SetValue.assert_called_once_with("Custom Page")
+    app.keys.assert_called_once_with(100, "{ENTER}", allow_foreground=True)
+
+
 # --- Tests for set_page_layout ---
 
 
