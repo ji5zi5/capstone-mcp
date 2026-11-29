@@ -12,6 +12,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
+from pywinauto.uia_defines import NoPatternInterfaceError
+
 from capstone_mcp.capfiles import read_cap_configuration
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.file_events import FileEvents
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
 
 MAX_OUTPUT_BYTES: Final = 64 * 1024 * 1024
 TRANSITION_SECONDS: Final = 15
+MENU_EXPAND_FALLBACK_SECONDS: Final = 1.0
 TITLE_SECONDS: Final = 3.0
 TITLE_POLL_SECONDS: Final = 0.1
 OPEN_SECONDS: Final = 40.0
@@ -135,6 +138,25 @@ def _named_button(app: Capstone, handle: int, name: str) -> Control:
     )
 
 
+def _expand_file_menu_fallback(
+    app: Capstone, handle: int, file_menu_label: str,
+) -> None:
+    """Expand the top-level File MenuItem via UIA when click_input misses popup."""
+    with suppress(
+        AutomationError,
+        AttributeError,
+        COMError,
+        NoPatternInterfaceError,
+        RuntimeError,
+    ):
+        retry_menu = _one(
+            app.snapshot(handle, 16, 10_000),
+            lambda c: c.control_type == "MenuItem"
+            and _matches_label(c.name, file_menu_label),
+        )
+        _ = app.control(retry_menu.ref).expand()
+
+
 def _open_command(
     app: Capstone, events: WindowEvents, handle: int, command_id: str,
     *, file_menu_label: str = _DEFAULT_FILE_MENU,
@@ -146,14 +168,28 @@ def _open_command(
         and _matches_label(c.name, file_menu_label),
     )
     _ = app.act(file_menu.ref, Action.INVOKE)
-    try:
-        menu = events.changes.until(
-            lambda: _new_snapshot(
+    started = time.monotonic()
+    expanded = False
+
+    def _poll_menu() -> Snapshot | None:
+        nonlocal expanded
+        popup = _new_snapshot(
+            app, before,
+            lambda s: any(c.automation_id == command_id for c in s.controls),
+        )
+        if popup is not None:
+            return popup
+        if not expanded and time.monotonic() - started >= MENU_EXPAND_FALLBACK_SECONDS:
+            expanded = True
+            _expand_file_menu_fallback(app, handle, file_menu_label)
+            return _new_snapshot(
                 app, before,
                 lambda s: any(c.automation_id == command_id for c in s.controls),
-            ),
-            TRANSITION_SECONDS,
-        )
+            )
+        return None
+
+    try:
+        menu = events.changes.until(_poll_menu, TRANSITION_SECONDS)
         command = _one(menu, lambda c: c.automation_id == command_id)
         _ = app.act(command.ref, Action.INVOKE)
     except Exception:
@@ -192,6 +228,14 @@ def _choose_export_option(
     )
 
 
+def _is_confirm_button(control: Control) -> bool:
+    """Match native Open/Save confirm control (Button or Win11 SplitButton)."""
+    return (
+        control.control_type in {"Button", "SplitButton"}
+        and control.automation_id == "1"
+    )
+
+
 def _file_dialog(
     app: Capstone, events: WindowEvents, before: set[int],
     *, filename_id: str = "1001",
@@ -219,9 +263,7 @@ def _save_dialog(  # noqa: PLR0913
     )
     _ = app.set_value(field.ref, str(path))
     snapshot = app.snapshot(dialog.window.handle, 16, 10_000)
-    save = _one(
-        snapshot, lambda c: c.control_type == "Button" and c.automation_id == "1",
-    )
+    save = _one(snapshot, _is_confirm_button)
     if path.exists():
         msg = "Output appeared before Save; overwrite was not authorized."
         raise AutomationError(msg)
@@ -535,7 +577,7 @@ def open_experiment(  # noqa: PLR0913
         _ = app.set_value(_one(dialog, is_field).ref, str(path))
         confirm = _one(
             app.snapshot(dialog.window.handle, 16, 10_000),
-            lambda c: c.control_type == "Button" and c.automation_id == "1",
+            _is_confirm_button,
         )
         _ = app.act(confirm.ref, Action.INVOKE)
         after = await_opened(app, handle, path)

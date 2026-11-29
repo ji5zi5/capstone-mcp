@@ -210,3 +210,85 @@ def test_open_requires_an_existing_cap_file(tmp_path: Path) -> None:
     with pytest.raises(AutomationError, match=r"existing \.cap"):
         _ = file_workflows.open_experiment(app, HANDLE, str(tmp_path / "none.cap"))
     windows.assert_not_called()
+
+
+def test_open_command_expands_file_menu_when_invoke_does_not_open_popup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame = _titled(HANDLE, "experiment.cap")
+    file_menu = Control(
+        ref="file", name="File", automation_id="", control_type="MenuItem",
+        bounds=BOUNDS, parent=None, visible=True, enabled=True,
+    )
+    open_item = file_menu.model_copy(
+        update={"ref": "open", "name": "Open", "automation_id": "mActionOpenExperiment"},
+    )
+    main_snap = Snapshot(window=frame, controls=[file_menu], truncated=False)
+    popup_snap = Snapshot(window=_titled(9, "PASCO Capstone"), controls=[open_item], truncated=False)
+    expanded = False
+
+    def fake_windows() -> list[Window]:
+        return [frame, popup_snap.window] if expanded else [frame]
+
+    def fake_snapshot(handle: int, *_args: object, **_kwargs: object) -> Snapshot:
+        return main_snap if handle == HANDLE else popup_snap
+
+    def fake_expand() -> None:
+        nonlocal expanded
+        expanded = True
+
+    app = Mock()
+    app.windows.side_effect = fake_windows
+    app.snapshot.side_effect = fake_snapshot
+    app.control.return_value = Mock(expand=Mock(side_effect=fake_expand))
+
+    monkeypatch.setattr(
+        file_workflows.time,
+        "monotonic",
+        Mock(side_effect=[100.0, 100.1, 102.0, 102.0]),
+    )
+    events = Mock()
+
+    def run_until(predicate: object, _timeout: float) -> Snapshot:
+        assert callable(predicate)
+        first = predicate()
+        assert first is None
+        second = predicate()
+        assert isinstance(second, Snapshot)
+        return second
+
+    events.changes.until.side_effect = run_until
+    assert file_workflows._open_command(app, events, HANDLE, "mActionOpenExperiment") == {HANDLE}
+    assert app.act.call_args_list[-1].args == ("open", Action.INVOKE)
+
+
+def test_open_experiment_accepts_win11_split_button_confirm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    target_cap = tmp_path / "opened.cap"
+    _ = target_cap.write_bytes(b"cap")
+    field = Control(
+        ref="field", name="File name:", automation_id="1148", control_type="Edit",
+        bounds=BOUNDS, parent=None, visible=True, enabled=True,
+    )
+    confirm = Control(
+        ref="open_btn", name="열기(O)", automation_id="1", control_type="SplitButton",
+        bounds=BOUNDS, parent=None, visible=True, enabled=True,
+    )
+    dlg_win = _titled(12, "Open Experiment")
+    dlg_open = Snapshot(window=dlg_win, controls=[field], truncated=False)
+    dlg_confirm = Snapshot(window=dlg_win, controls=[field, confirm], truncated=False)
+    events = Mock()
+    events.changes.until.return_value = dlg_open
+    app = Mock()
+    app.windows.return_value = [_titled(HANDLE, "Untitled.cap")]
+    app.snapshot.return_value = dlg_confirm
+    monkeypatch.setattr(file_workflows, "WindowEvents", Mock(return_value=events))
+    events.__enter__ = Mock(return_value=events)
+    events.__exit__ = Mock(return_value=None)
+    monkeypatch.setattr(file_workflows, "_open_command", Mock(return_value={HANDLE}))
+    monkeypatch.setattr(file_workflows, "await_opened", Mock(return_value="opened.cap"))
+
+    res = file_workflows.open_experiment(app, HANDLE, str(target_cap))
+    assert res.document_title_after == "opened.cap"
+    app.act.assert_called_once_with("open_btn", Action.INVOKE)
