@@ -5,6 +5,7 @@
 <p align="center">AI와 대화하며 Capstone 실험을 조작하고 데이터를 분석하세요.</p>
 
 <p align="center">
+  <a href="https://pypi.org/project/capstone-mcp/"><img src="https://img.shields.io/pypi/v/capstone-mcp.svg" alt="PyPI"></a>
   <a href="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml"><img src="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+">
@@ -39,9 +40,9 @@ PASCO Capstone MCP는 AI 클라이언트에서 **PASCO Capstone 화면 조작, `
 
 ## 시작하기
 
-### 1. 설치
+### 1. 사전 준비
 
-Git, [uv](https://docs.astral.sh/uv/), Python 3.12+ 및 MCP 호환 AI 클라이언트가 필요합니다.
+[uv](https://docs.astral.sh/uv/)와 MCP 호환 AI 클라이언트가 필요합니다. (`uvx`가 Python 3.12+ 환경을 자동으로 내려받으므로 별도 저장소 클론이 필요 없습니다.)
 
 실시간 데스크톱 앱 제어를 사용하려면 Windows에 PASCO Capstone이 설치되어 있어야 합니다. 기본 탐색 경로는 다음과 같으며, 다른 경로에 설치한 경우 환경 변수 `CAPSTONE_EXECUTABLE`에 절대 `.exe` 경로를 지정할 수 있습니다.
 
@@ -49,17 +50,46 @@ Git, [uv](https://docs.astral.sh/uv/), Python 3.12+ 및 MCP 호환 AI 클라이�
 C:/Program Files/PASCO scientific/Capstone/Capstone.exe
 ```
 
-저장소를 내려받고 의존성을 설치합니다.
+### 2. AI 클라이언트에 연결 (PyPI 권장)
+
+클라이언트의 MCP 설정에 다음 항목을 추가하세요. PyPI 패키지(`capstone-mcp`)를 `uvx`로 바로 실행합니다.
+
+```json
+{
+  "mcpServers": {
+    "capstone": {
+      "command": "uvx",
+      "args": ["capstone-mcp"]
+    }
+  }
+}
+```
+
+설정을 적용하거나 클라이언트를 다시 시작한 뒤 `capstone_file_datasets`, `capstone_manage_graph` 등 22개 도구가 표시되는지 확인하세요. 클라이언트가 `stdio` 프로세스를 직접 띄우므로 별도 터미널을 열어 둘 필요가 없습니다.
+
+<details>
+<summary><strong>Streamable HTTP 모드로 연결하기</strong></summary>
+
+터미널에서 HTTP 서버를 실행합니다.
+
+```powershell
+uvx --from capstone-mcp capstone-mcp-http
+```
+
+클라이언트에 `http://127.0.0.1:8766/mcp` 주소를 등록하고 실행 터미널을 유지하세요. 서버는 로컬 루프백(`127.0.0.1`)에서만 수신합니다. 자세한 옵션은 [사용 가이드](docs/usage.md#http-연결)를 참고하세요.
+
+</details>
+
+<details>
+<summary><strong>로컬 소스(개발자용)에서 실행하기</strong></summary>
+
+저장소를 내려받고 의존성을 설치한 뒤 `--directory`로 연결할 수도 있습니다.
 
 ```powershell
 git clone https://github.com/ji5zi5/capstone-mcp.git
 cd capstone-mcp
 uv sync --python 3.12
 ```
-
-### 2. AI 클라이언트에 연결
-
-클라이언트의 MCP 설정에 다음 항목을 추가합니다. `C:/Projects/capstone-mcp`는 저장소를 내려받은 **실제 폴더의 절대 경로**로 바꾸세요.
 
 ```json
 {
@@ -74,19 +104,6 @@ uv sync --python 3.12
   }
 }
 ```
-
-설정을 적용하거나 클라이언트를 다시 시작한 뒤 `capstone_file_datasets`, `capstone_manage_graph` 등 22개 도구가 표시되는지 확인하세요. 클라이언트가 `stdio` 프로세스를 직접 띄우므로 별도 터미널을 열어 둘 필요가 없습니다.
-
-<details>
-<summary><strong>Streamable HTTP 모드로 연결하기</strong></summary>
-
-저장소 폴더에서 HTTP 서버를 실행합니다.
-
-```powershell
-uv run --no-sync capstone-mcp-http
-```
-
-클라이언트에 `http://127.0.0.1:8766/mcp` 주소를 등록하고 실행 터미널을 유지하세요. 서버는 로컬 루프백(`127.0.0.1`)에서만 수신합니다. 자세한 옵션은 [사용 가이드](docs/usage.md#http-연결)를 참고하세요.
 
 </details>
 

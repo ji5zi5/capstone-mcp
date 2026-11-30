@@ -5,6 +5,7 @@
 <p align="center">Control Capstone experiments and analyze physics data through your AI assistant.</p>
 
 <p align="center">
+  <a href="https://pypi.org/project/capstone-mcp/"><img src="https://img.shields.io/pypi/v/capstone-mcp.svg" alt="PyPI"></a>
   <a href="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml"><img src="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+">
@@ -39,9 +40,9 @@ PASCO Capstone MCP is an unofficial Model Context Protocol (MCP) server for **op
 
 ## Getting started
 
-### 1. Install
+### 1. Prerequisites
 
-You need Git, [uv](https://docs.astral.sh/uv/), Python 3.12+, and an MCP-compatible AI client.
+You need [uv](https://docs.astral.sh/uv/) and an MCP-compatible AI client. (`uvx` provisions Python 3.12+ automatically—no local repository clone required.)
 
 To drive the live desktop app, PASCO Capstone must be installed on Windows. By default the server looks for Capstone at the standard install path below; set `CAPSTONE_EXECUTABLE` to an absolute `.exe` path to override it:
 
@@ -49,17 +50,46 @@ To drive the live desktop app, PASCO Capstone must be installed on Windows. By d
 C:/Program Files/PASCO scientific/Capstone/Capstone.exe
 ```
 
-Clone the repository and install dependencies:
+### 2. Connect your AI client (recommended via PyPI)
+
+Add this entry to your client's MCP configuration to launch the published `capstone-mcp` PyPI package directly with `uvx`:
+
+```json
+{
+  "mcpServers": {
+    "capstone": {
+      "command": "uvx",
+      "args": ["capstone-mcp"]
+    }
+  }
+}
+```
+
+Apply the configuration or restart the client and verify that the 22 `capstone_*` tools (such as `capstone_file_datasets` and `capstone_manage_graph`) appear. Your client launches the `stdio` server automatically.
+
+<details>
+<summary><strong>Using Streamable HTTP instead</strong></summary>
+
+Run the HTTP server from a terminal:
+
+```powershell
+uvx --from capstone-mcp capstone-mcp-http
+```
+
+Register `http://127.0.0.1:8766/mcp` as the MCP server URL in your client and keep the terminal running. The server listens strictly on local loopback (`127.0.0.1`). See the [user guide (Korean)](docs/usage.md#http-연결) for details.
+
+</details>
+
+<details>
+<summary><strong>Running from a local clone (for developers)</strong></summary>
+
+Clone the repository, install dependencies, and point your MCP client to the local folder with `--directory`:
 
 ```powershell
 git clone https://github.com/ji5zi5/capstone-mcp.git
 cd capstone-mcp
 uv sync --python 3.12
 ```
-
-### 2. Connect your AI client
-
-Add this entry to your client's MCP configuration. Replace `C:/Projects/capstone-mcp` with the **absolute path to your local clone**:
 
 ```json
 {
@@ -74,19 +104,6 @@ Add this entry to your client's MCP configuration. Replace `C:/Projects/capstone
   }
 }
 ```
-
-Apply the configuration or restart the client and verify that the 22 `capstone_*` tools (such as `capstone_file_datasets` and `capstone_manage_graph`) appear. Your client launches the `stdio` server automatically.
-
-<details>
-<summary><strong>Using Streamable HTTP instead</strong></summary>
-
-Run the HTTP server from the repository folder:
-
-```powershell
-uv run --no-sync capstone-mcp-http
-```
-
-Register `http://127.0.0.1:8766/mcp` as the MCP server URL in your client and keep the terminal running. The server listens strictly on local loopback (`127.0.0.1`). See the [user guide (Korean)](docs/usage.md#http-연결) for details.
 
 </details>
 
