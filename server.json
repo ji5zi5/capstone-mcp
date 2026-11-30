@@ -1,0 +1,33 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ji5zi5/capstone-mcp",
+  "title": "PASCO Capstone MCP",
+  "description": "Control PASCO Capstone, extract .cap/CSV data, and run physics analysis & reports.",
+  "version": "0.1.1",
+  "websiteUrl": "https://github.com/ji5zi5/capstone-mcp",
+  "repository": {
+    "id": "1436428311",
+    "url": "https://github.com/ji5zi5/capstone-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "capstone-mcp",
+      "version": "0.1.1",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "CAPSTONE_EXECUTABLE",
+          "description": "Optional override path to PASCO Capstone.exe on Windows.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

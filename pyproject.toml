@@ -1,11 +1,25 @@
 [project]
 name = "capstone-mcp"
 version = "0.1.1"
-description = "Local Windows UI automation MCP for PASCO Capstone"
+description = "Cross-platform physics analysis and Windows UI automation MCP for PASCO Capstone"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
+authors = [{ name = "ji5zi5" }]
+keywords = ["mcp", "pasco", "capstone", "physics", "lab", "automation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
     "anyio>=4,<5",
     "defusedxml>=0.7.1,<0.8",

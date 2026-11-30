@@ -1,3 +1,5 @@
+<!-- mcp-name: io.github.ji5zi5/capstone-mcp -->
+
 <h1 align="center">PASCO Capstone MCP</h1>
 
 <p align="center">Control Capstone experiments and analyze physics data through your AI assistant.</p>

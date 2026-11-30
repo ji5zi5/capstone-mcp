@@ -35,3 +35,30 @@ jobs:
         env:
           CAPSTONE_TEST_DISPOSABLE_CLIPBOARD: "1"
         run: uv run --no-sync pytest
+
+  linux-packaging:
+    name: Linux Offline & Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Build distributions
+        run: uv build
+
+      - name: Verify cross-platform import & wheel install
+        run: |
+          uv run --no-sync pytest tests/test_cross_platform_import.py tests/test_packaging_metadata.py
+          whl=$(ls dist/*.whl | head -n 1)
+          uv run --isolated --no-project --with "$whl" python -c "import asyncio; from capstone_mcp.server import MCP; tools = asyncio.run(MCP.list_tools()); assert len(tools) == 22, len(tools); print('tools:', len(tools))"
