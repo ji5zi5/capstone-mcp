@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://pypi.org/project/capstone-mcp/"><img src="https://img.shields.io/pypi/v/capstone-mcp.svg" alt="PyPI"></a>
+  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=capstone-mcp"><img src="https://img.shields.io/badge/MCP%20Registry-io.github.ji5zi5%2Fcapstone--mcp-1f6feb.svg" alt="MCP Registry"></a>
   <a href="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml"><img src="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+">
@@ -52,7 +53,7 @@ C:/Program Files/PASCO scientific/Capstone/Capstone.exe
 
 ### 2. AI 클라이언트에 연결 (PyPI 권장)
 
-클라이언트의 MCP 설정에 다음 항목을 추가하세요. PyPI 패키지(`capstone-mcp`)를 `uvx`로 바로 실행합니다.
+Claude Desktop, Cursor, Antigravity 등 MCP 호환 클라이언트의 설정(`mcpServers`)에 다음 항목을 추가하세요. PyPI 패키지(`capstone-mcp`)를 `uvx`로 바로 실행합니다.
 
 ```json
 {
@@ -66,6 +67,27 @@ C:/Program Files/PASCO scientific/Capstone/Capstone.exe
 ```
 
 설정을 적용하거나 클라이언트를 다시 시작한 뒤 `capstone_file_datasets`, `capstone_manage_graph` 등 22개 도구가 표시되는지 확인하세요. 클라이언트가 `stdio` 프로세스를 직접 띄우므로 별도 터미널을 열어 둘 필요가 없습니다.
+
+<details>
+<summary><strong>Capstone 설치 경로를 직접 지정하려면 (<code>CAPSTONE_EXECUTABLE</code>)</strong></summary>
+
+기본 설치 경로가 아닌 곳에 PASCO Capstone이 설치되어 있다면 설정에 `env`를 추가하세요.
+
+```json
+{
+  "mcpServers": {
+    "capstone": {
+      "command": "uvx",
+      "args": ["capstone-mcp"],
+      "env": {
+        "CAPSTONE_EXECUTABLE": "D:/Apps/PASCO/Capstone/Capstone.exe"
+      }
+    }
+  }
+}
+```
+
+</details>
 
 <details>
 <summary><strong>Streamable HTTP 모드로 연결하기</strong></summary>

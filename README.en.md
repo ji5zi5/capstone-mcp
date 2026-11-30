@@ -6,18 +6,19 @@
 
 <p align="center">
   <a href="https://pypi.org/project/capstone-mcp/"><img src="https://img.shields.io/pypi/v/capstone-mcp.svg" alt="PyPI"></a>
+  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=capstone-mcp"><img src="https://img.shields.io/badge/MCP%20Registry-io.github.ji5zi5%2Fcapstone--mcp-1f6feb.svg" alt="MCP Registry"></a>
   <a href="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml"><img src="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="https://github.com/ji5zi5/capstone-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+">
 </p>
 
-<p align="center"><a href="README.md">한국어</a> · <strong>English</strong></p>
+<p align="center"><a href="https://github.com/ji5zi5/capstone-mcp/blob/main/README.md">한국어</a> · <strong>English</strong></p>
 
 <p align="center">
   <a href="#getting-started">Getting started</a> &nbsp;·&nbsp;
   <a href="#example-requests">Example requests</a> &nbsp;·&nbsp;
-  <a href="docs/usage.md">User guide (Korean)</a> &nbsp;·&nbsp;
-  <a href="PRIVACY.md">Privacy Policy</a>
+  <a href="https://github.com/ji5zi5/capstone-mcp/blob/main/docs/usage.md">User guide (Korean)</a> &nbsp;·&nbsp;
+  <a href="https://github.com/ji5zi5/capstone-mcp/blob/main/PRIVACY.md">Privacy Policy</a>
 </p>
 
 ---
@@ -52,7 +53,7 @@ C:/Program Files/PASCO scientific/Capstone/Capstone.exe
 
 ### 2. Connect your AI client (recommended via PyPI)
 
-Add this entry to your client's MCP configuration to launch the published `capstone-mcp` PyPI package directly with `uvx`:
+Add this entry to the `mcpServers` config of any MCP-compatible client (Claude Desktop, Cursor, Antigravity, etc.) to launch the published `capstone-mcp` PyPI package directly with `uvx`:
 
 ```json
 {
@@ -68,6 +69,27 @@ Add this entry to your client's MCP configuration to launch the published `capst
 Apply the configuration or restart the client and verify that the 22 `capstone_*` tools (such as `capstone_file_datasets` and `capstone_manage_graph`) appear. Your client launches the `stdio` server automatically.
 
 <details>
+<summary><strong>Custom Capstone executable path (<code>CAPSTONE_EXECUTABLE</code>)</strong></summary>
+
+If PASCO Capstone is installed in a non-default location on Windows, pass `CAPSTONE_EXECUTABLE` in `env`:
+
+```json
+{
+  "mcpServers": {
+    "capstone": {
+      "command": "uvx",
+      "args": ["capstone-mcp"],
+      "env": {
+        "CAPSTONE_EXECUTABLE": "D:/Apps/PASCO/Capstone/Capstone.exe"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
 <summary><strong>Using Streamable HTTP instead</strong></summary>
 
 Run the HTTP server from a terminal:
@@ -76,7 +98,7 @@ Run the HTTP server from a terminal:
 uvx --from capstone-mcp capstone-mcp-http
 ```
 
-Register `http://127.0.0.1:8766/mcp` as the MCP server URL in your client and keep the terminal running. The server listens strictly on local loopback (`127.0.0.1`). See the [user guide (Korean)](docs/usage.md#http-연결) for details.
+Register `http://127.0.0.1:8766/mcp` as the MCP server URL in your client and keep the terminal running. The server listens strictly on local loopback (`127.0.0.1`). See the [user guide (Korean)](https://github.com/ji5zi5/capstone-mcp/blob/main/docs/usage.md#http-연결) for details.
 
 </details>
 
@@ -121,7 +143,7 @@ To operate the live app on Windows, open an experiment in Capstone and ask: “C
 - **Graphs** — “Read the axes, run and fit coefficients from the second saved graph.” When changing an open graph, observe the window first and verify native fit status afterward.
 - **Export before saving** — “Export this experiment to a new file, `C:/Experiments/current.csv`, and show the first 20 rows.”
 - **Polarization / diffraction** — “Fit Malus’s law (`cos²θ`) to my angle (`deg`) and intensity arrays and generate an HTML lab report.”
-- **Live readings** — “Read the current value and unit from the connected force sensor.” Live measurement polling requires the Capstone process to expose the local debugging port. [Setup in Korean](docs/usage.md#실시간-조회)
+- **Live readings** — “Read the current value and unit from the connected force sensor.” Live measurement polling requires the Capstone process to expose the local debugging port. [Setup in Korean](https://github.com/ji5zi5/capstone-mcp/blob/main/docs/usage.md#실시간-조회)
 
 ## Things to know
 
@@ -130,7 +152,7 @@ To operate the live app on Windows, open an experiment in Capstone and ask: “C
 - Read saved graphs directly from `.cap` files. For unsaved graphs, the server verifies clipboard ownership and generation around native `Copy Display` and restores prior clipboard formats.
 - Sensorless live workflows are verified on PASCO Capstone `2.13.4` + Windows 11, while custom-rendered `.PageView` Table/Digits internals and physical PASCO 850/550 hardware acquisition remain bounded by UIA exposure and hardware availability.
 
-Detailed tool references and troubleshooting are in the **[user guide (Korean)](docs/usage.md)**.
+Detailed tool references and troubleshooting are in the **[user guide (Korean)](https://github.com/ji5zi5/capstone-mcp/blob/main/docs/usage.md)**.
 
 ## Development & checks
 
@@ -142,4 +164,4 @@ uv run --no-sync pytest -q
 
 ## Privacy Policy
 
-`capstone-mcp` executes strictly on your local machine without telemetry or third-party data transmission. See [PRIVACY.md](PRIVACY.md) for details.
+`capstone-mcp` executes strictly on your local machine without telemetry or third-party data transmission. See [PRIVACY.md](https://github.com/ji5zi5/capstone-mcp/blob/main/PRIVACY.md) for details.

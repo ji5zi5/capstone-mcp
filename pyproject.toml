@@ -2,7 +2,7 @@
 name = "capstone-mcp"
 version = "0.1.1"
 description = "Cross-platform physics analysis and Windows UI automation MCP for PASCO Capstone"
-readme = "README.md"
+readme = "README.en.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
