@@ -5,11 +5,9 @@ import ast
 import contextlib
 import re
 import sys
-from _ctypes import COMError
 from typing import Final, Literal
 
-from pywinauto.uia_defines import NoPatternInterfaceError
-
+from capstone_mcp._win32 import COMError, NoPatternInterfaceError
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.models import Control, Model, Snapshot
 

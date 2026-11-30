@@ -14,15 +14,21 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
 from ctypes import wintypes
 from threading import Lock, Thread
-from typing import IO, Final
+from typing import IO, TYPE_CHECKING, Final
 from uuid import uuid4
 
-import win32api
-import win32job
 from pydantic import JsonValue, TypeAdapter
 
+from capstone_mcp._win32 import WinDLL
 from capstone_mcp.automation_models import NativeReply, NativeRequest, RequestPacket
 from capstone_mcp.graphs import GRAPH_INPUT_OPERATIONS, GraphFailure
+
+if TYPE_CHECKING or sys.platform == "win32":
+    import win32api
+    import win32job
+else:
+    win32api = None  # type: ignore[assignment]
+    win32job = None  # type: ignore[assignment]
 
 TEXT_VALUE: Final = TypeAdapter(str)
 LOGGER: Final = logging.getLogger(__name__)
@@ -38,9 +44,14 @@ ERROR_NOT_FOUND: Final = 1168
 
 def _cancel_thread_io(thread: Thread | None) -> None:
     """Cancel only a worker-owned thread's outstanding synchronous pipe I/O."""
-    if thread is None or not thread.is_alive() or thread.native_id is None:
+    if (
+        sys.platform != "win32"
+        or thread is None
+        or not thread.is_alive()
+        or thread.native_id is None
+    ):
         return
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = WinDLL("kernel32", use_last_error=True)
     kernel32.OpenThread.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     kernel32.OpenThread.restype = wintypes.HANDLE
     kernel32.CancelSynchronousIo.argtypes = (wintypes.HANDLE,)

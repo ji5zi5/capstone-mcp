@@ -4,7 +4,7 @@
 import contextlib
 import ctypes
 import os
-from _ctypes import COMError
+import sys
 from collections.abc import Collection
 from io import BytesIO
 from itertools import islice
@@ -13,20 +13,44 @@ from typing import TYPE_CHECKING, Final, assert_never
 from uuid import uuid4
 
 import psutil
-import pywintypes
-import win32gui
-import win32process
 from PIL import Image, ImageGrab
-from pywinauto import Application, Desktop
-from pywinauto.application import ProcessNotFoundError, process_module
-from pywinauto.controls.hwndwrapper import HwndWrapper
-from pywinauto.controls.uiawrapper import UIAWrapper
-from pywinauto.findwindows import find_windows
-from pywinauto.keyboard import send_keys as keyboard_send_keys
-from pywinauto.mouse import click as mouse_click
-from pywinauto.uia_defines import NoPatternInterfaceError
 
+from capstone_mcp._win32 import COMError, NoPatternInterfaceError, WinDLL
 from capstone_mcp.models import Action, Bounds, Control, Result, Snapshot, Window
+
+if TYPE_CHECKING or sys.platform == "win32":
+    import pywintypes
+    import win32gui
+    import win32process
+    from pywinauto import Application, Desktop
+    from pywinauto.application import ProcessNotFoundError, process_module
+    from pywinauto.controls.hwndwrapper import HwndWrapper
+    from pywinauto.controls.uiawrapper import UIAWrapper
+    from pywinauto.findwindows import find_windows
+    from pywinauto.keyboard import send_keys as keyboard_send_keys
+    from pywinauto.mouse import click as mouse_click
+else:
+    class _MissingWin32:
+        error = OSError
+
+        def __getattr__(self, name: str) -> object:
+            msg = f"Windows desktop automation requires Windows ({name})."
+            raise AutomationError(msg)
+
+    class UIAWrapper:  # type: ignore[no-redef]
+        """Placeholder UIAWrapper outside Windows."""
+
+    pywintypes = _MissingWin32()
+    win32gui = _MissingWin32()
+    win32process = _MissingWin32()
+    Application = _MissingWin32()
+    Desktop = _MissingWin32()
+    ProcessNotFoundError = RuntimeError
+    process_module = _MissingWin32()
+    HwndWrapper = _MissingWin32()
+    find_windows = _MissingWin32()
+    keyboard_send_keys = _MissingWin32()
+    mouse_click = _MissingWin32()
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -151,6 +175,9 @@ class Capstone:
         self, *, launch: bool = False, process_id: int | None = None,
     ) -> list[Window]:
         """Attach by exact executable path, optionally starting Capstone."""
+        if sys.platform != "win32":
+            msg = "PASCO Capstone desktop automation requires Windows."
+            raise AutomationError(msg)
         app = Application(backend="uia")
         if process_id is not None:
             if launch or Path(process_module(process_id)) != EXECUTABLE:
@@ -635,7 +662,7 @@ class Capstone:
         """Complete pending native painting before issuing a coordinate receipt."""
         _ = self.window(handle)
         win32gui.RedrawWindow(handle, None, None, 0x0001 | 0x0080 | 0x0100)
-        function = ctypes.WinDLL("dwmapi")["DwmFlush"]
+        function = WinDLL("dwmapi")["DwmFlush"]
         function.argtypes = ()
         function.restype = ctypes.c_long
         flush: Callable[[], int] = function

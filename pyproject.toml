@@ -13,11 +13,17 @@ dependencies = [
     "mcp>=1.20,<2",
     "pydantic>=2,<3",
     "pywin32>=305; sys_platform == 'win32'",
-    "pywinauto>=0.6.9,<0.7",
+    "pywinauto>=0.6.9,<0.7; sys_platform == 'win32'",
     "pillow>=11",
     "psutil>=7,<9",
     "websockets>=15,<18",
 ]
+
+[project.urls]
+Homepage = "https://github.com/ji5zi5/capstone-mcp"
+Repository = "https://github.com/ji5zi5/capstone-mcp"
+Issues = "https://github.com/ji5zi5/capstone-mcp/issues"
+Documentation = "https://github.com/ji5zi5/capstone-mcp/blob/main/docs/usage.md"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-cov>=6", "ruff", "basedpyright", "types-psutil"]

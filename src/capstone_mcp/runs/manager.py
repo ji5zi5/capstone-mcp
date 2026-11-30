@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import ValidationError
-from pywinauto.uia_defines import NoPatternInterfaceError
 
+from capstone_mcp._win32 import NoPatternInterfaceError
 from capstone_mcp.analysis import (
     MIN_COMPARISON_RUNS,
     AnalysisError,

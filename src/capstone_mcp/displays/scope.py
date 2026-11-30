@@ -5,11 +5,9 @@ from __future__ import annotations
 
 import math
 import re
-from _ctypes import COMError
 from typing import TYPE_CHECKING, Final
 
-from pywinauto.uia_defines import NoPatternInterfaceError
-
+from capstone_mcp._win32 import COMError, NoPatternInterfaceError
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.displays.harness import (
     double_click_control,

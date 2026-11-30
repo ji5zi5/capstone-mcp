@@ -1,9 +1,9 @@
 # Copyright 2026 Capstone MCP contributors.
 """Explicit start/stop requests based on the observed Capstone recording state."""
 
-from _ctypes import COMError
 from typing import Final, Literal
 
+from capstone_mcp._win32 import COMError
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.models import Action, Model
 

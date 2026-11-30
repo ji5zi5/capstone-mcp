@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import contextlib
 import re
-from _ctypes import COMError
 from typing import TYPE_CHECKING, Final
 
+from capstone_mcp._win32 import COMError
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.displays import click_control
 from capstone_mcp.graphs.models import (

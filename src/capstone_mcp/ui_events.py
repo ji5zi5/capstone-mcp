@@ -1,17 +1,26 @@
 # Copyright 2026 Capstone MCP contributors.
 """Bounded state confirmation driven by native window/accessibility events."""
 
+from __future__ import annotations
+
 import ctypes
+import sys
 import time
-from collections.abc import Callable
 from ctypes import wintypes
 from threading import Condition, Event, Thread
-from types import TracebackType
-from typing import Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
-import win32gui
-
+from capstone_mcp._win32 import WinDLL
 from capstone_mcp.desktop import AutomationError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from types import TracebackType
+
+if TYPE_CHECKING or sys.platform == "win32":
+    import win32gui
+else:
+    win32gui = None  # type: ignore[assignment]
 
 EVENT_MIN: Final = 1
 EVENT_MAX: Final = 0x7FFFFFFF
@@ -20,7 +29,7 @@ WM_CLIPBOARDUPDATE: Final = 0x031D
 READY_TIMEOUT: Final = 5
 
 
-class _User32(ctypes.WinDLL):
+class _User32(WinDLL):
     """Typed result for the hook pointer returned by the configured native ABI."""
 
     def __init__(self) -> None:
@@ -127,7 +136,7 @@ class WindowEvents:
     def _pump(self) -> None:
         """Receive out-of-context accessibility events without calling UIA here."""
         user32 = _User32()
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32 = WinDLL("kernel32", use_last_error=True)
         kernel32.GetCurrentThreadId.restype = wintypes.DWORD
         self.thread_id = kernel32.GetCurrentThreadId()
         callback_type = ctypes.WINFUNCTYPE(

@@ -6,8 +6,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from pywinauto.uia_defines import NoPatternInterfaceError
-
+from capstone_mcp._win32 import NoPatternInterfaceError
 from capstone_mcp.graphs import GraphOperationError
 
 _ERROR_RULES: Final[tuple[tuple[tuple[str, ...], str, str], ...]] = (

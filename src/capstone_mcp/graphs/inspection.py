@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import logging
 import time
-from _ctypes import COMError
 from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -15,6 +14,7 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
+from capstone_mcp._win32 import COMError
 from capstone_mcp.capfiles import read_cap_workspace
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.graphs.models import (

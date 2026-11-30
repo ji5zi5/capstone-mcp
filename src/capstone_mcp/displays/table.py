@@ -7,8 +7,7 @@ import math
 import re
 from typing import TYPE_CHECKING, Any
 
-from pywinauto.uia_defines import NoPatternInterfaceError
-
+from capstone_mcp._win32 import NoPatternInterfaceError
 from capstone_mcp.csv_data import CsvDataError, parse_csv_number
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.displays.harness import (

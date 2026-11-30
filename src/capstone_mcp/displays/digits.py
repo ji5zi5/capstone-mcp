@@ -7,8 +7,7 @@ import contextlib
 import re
 from typing import TYPE_CHECKING
 
-from pywinauto.uia_defines import NoPatternInterfaceError
-
+from capstone_mcp._win32 import NoPatternInterfaceError
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.displays.harness import (
     click_control,

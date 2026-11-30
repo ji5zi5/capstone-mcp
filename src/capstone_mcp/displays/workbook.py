@@ -6,8 +6,7 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING, Final
 
-from pywinauto.uia_defines import NoPatternInterfaceError
-
+from capstone_mcp._win32 import NoPatternInterfaceError
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.displays.harness import click_control, set_control_value
 from capstone_mcp.displays.models import (

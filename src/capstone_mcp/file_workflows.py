@@ -7,13 +7,11 @@ import hashlib
 import sys
 import time
 import unicodedata
-from _ctypes import COMError
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
-from pywinauto.uia_defines import NoPatternInterfaceError
-
+from capstone_mcp._win32 import COMError, NoPatternInterfaceError
 from capstone_mcp.capfiles import read_cap_configuration
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.file_events import FileEvents

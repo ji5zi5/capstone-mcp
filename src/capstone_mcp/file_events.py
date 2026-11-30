@@ -3,13 +3,18 @@
 
 from __future__ import annotations
 
+import sys
 from threading import Lock, Thread
 from typing import TYPE_CHECKING, Final, Self
 
-import win32event
-import win32file
-
 from capstone_mcp.desktop import AutomationError
+
+if TYPE_CHECKING or sys.platform == "win32":
+    import win32event
+    import win32file
+else:
+    win32event = None  # type: ignore[assignment]
+    win32file = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -29,6 +34,9 @@ NOT_READY_ERRORS: Final = {2, 3, 32, 33}
 
 def file_is_closed(path: Path) -> bool:
     """Require a nonempty file with no active writer; other readers may remain."""
+    if sys.platform != "win32":
+        msg = "File-lock verification requires Windows."
+        raise AutomationError(msg)
     try:
         handle = win32file.CreateFile(
             str(path), GENERIC_READ, FILE_SHARE_READ, None, OPEN_EXISTING,

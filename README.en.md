@@ -107,3 +107,7 @@ Replace the example path with an existing `.cap` file. To operate the app instea
 - The server uses internal interfaces and UI controls. Compatibility may vary with the Capstone version and screen configuration.
 
 Tool-level workflows and troubleshooting are available in the **[user guide (Korean)](docs/usage.md)**.
+
+## Privacy Policy
+
+`capstone-mcp` executes strictly on your local machine without telemetry or third-party data transmission. See [PRIVACY.md](PRIVACY.md) for details.
