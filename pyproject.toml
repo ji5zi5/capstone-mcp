@@ -1,6 +1,6 @@
 [project]
 name = "capstone-mcp"
-version = "0.1.1"
+version = "0.1.2"
 description = "Cross-platform physics analysis and Windows UI automation MCP for PASCO Capstone"
 readme = "README.en.md"
 license = "MIT"
