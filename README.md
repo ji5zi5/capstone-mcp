@@ -1,4 +1,4 @@
-<!-- mcp-name: io.github.ji5zi5/capstone-mcp -->
+<!-- mcp-name: io.github.ji5zi5/pasco-capstone-mcp -->
 
 <h1 align="center">PASCO Capstone MCP</h1>
 
@@ -6,8 +6,8 @@
 
 <p align="center">
   <a href="https://pypi.org/project/capstone-mcp/"><img src="https://img.shields.io/pypi/v/capstone-mcp.svg" alt="PyPI"></a>
-  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=capstone-mcp"><img src="https://img.shields.io/badge/MCP%20Registry-io.github.ji5zi5%2Fcapstone--mcp-1f6feb.svg" alt="MCP Registry"></a>
-  <a href="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml"><img src="https://github.com/ji5zi5/capstone-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=pasco-capstone-mcp"><img src="https://img.shields.io/badge/MCP%20Registry-io.github.ji5zi5%2Fpasco--capstone--mcp-1f6feb.svg" alt="MCP Registry"></a>
+  <a href="https://github.com/ji5zi5/pasco-capstone-mcp/actions/workflows/ci.yml"><img src="https://github.com/ji5zi5/pasco-capstone-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python 3.12+">
 </p>
@@ -108,8 +108,8 @@ uvx --from capstone-mcp capstone-mcp-http
 저장소를 내려받고 의존성을 설치한 뒤 `--directory`로 연결할 수도 있습니다.
 
 ```powershell
-git clone https://github.com/ji5zi5/capstone-mcp.git
-cd capstone-mcp
+git clone https://github.com/ji5zi5/pasco-capstone-mcp.git
+cd pasco-capstone-mcp
 uv sync --python 3.12
 ```
 
@@ -119,7 +119,7 @@ uv sync --python 3.12
     "capstone": {
       "command": "uv",
       "args": [
-        "--directory", "C:/Projects/capstone-mcp",
+        "--directory", "C:/Projects/pasco-capstone-mcp",
         "run", "--no-sync", "capstone-mcp"
       ]
     }

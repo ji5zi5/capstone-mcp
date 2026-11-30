@@ -17,14 +17,14 @@ def test_pyproject_and_server_json_are_synchronized() -> None:
     project = pyproject["project"]
     version = project["version"]
     assert project["name"] == "capstone-mcp"
-    assert project["urls"]["Homepage"].startswith("https://github.com/ji5zi5/capstone-mcp")
+    assert project["urls"]["Homepage"].startswith("https://github.com/ji5zi5/pasco-capstone-mcp")
 
     server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     assert server["version"] == version
     assert re.fullmatch(r"^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$", server["name"])
     assert 1 <= len(server["description"]) <= MAX_REGISTRY_DESCRIPTION_LEN
     assert server["repository"]["source"] == "github"
-    assert server["repository"]["url"] == "https://github.com/ji5zi5/capstone-mcp"
+    assert server["repository"]["url"] == "https://github.com/ji5zi5/pasco-capstone-mcp"
 
     pypi_pkg = server["packages"][0]
     assert pypi_pkg["registryType"] == "pypi"

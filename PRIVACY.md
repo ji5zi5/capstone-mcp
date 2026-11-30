@@ -11,4 +11,4 @@
 
 ## Contact & Issues
 
-If you have privacy or security questions, please open an issue at https://github.com/ji5zi5/capstone-mcp/issues.
+If you have privacy or security questions, please open an issue at https://github.com/ji5zi5/pasco-capstone-mcp/issues.
