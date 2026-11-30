@@ -28,7 +28,7 @@ PASCO Capstone MCP는 AI 클라이언트에서 **PASCO Capstone 화면 조작, `
 - **오프라인 분석 (크로스플랫폼: Windows / macOS / Linux)**: `.cap`·CSV 파일 읽기, 수치 회귀, 스펙트럼 분석, 물리 실험 계산 및 Markdown/HTML 보고서 생성은 **Capstone 앱 없이** 어떤 OS에서도 바로 실행됩니다.
 - **실시간 앱 제어 (Windows 전용)**: Capstone 창 제어, 파일 열기/저장/내보내기, 그래프/계산기 조작 및 센서 실시간 조회는 Windows에서 PASCO Capstone을 실행해 연동합니다.
 
-## Capstone으로 할 수 있는 모든 것
+## 무엇을 할 수 있나요?
 
 `.cap` 파일 추출, 23종 그래프 피팅, 계산기 수식, 실시간 센서 기록, 물리 보고서 생성... **그 외 Capstone으로 할 수 있는 모든 것**을 AI 대화 한 줄로 끝냅니다.
 

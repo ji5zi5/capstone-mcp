@@ -28,7 +28,7 @@ PASCO Capstone MCP is an unofficial Model Context Protocol (MCP) server for **op
 - **Offline file & physics analysis (cross-platform: Windows / macOS / Linux)**: Reading `.cap` archives and CSV files, linear/weighted regression, FFT power spectra, experiment recipes, and Markdown/HTML reports run on any OS without launching Capstone.
 - **Live desktop automation (Windows only)**: Window control, file Open/Save/CSV export, graph/calculator automation, and live sensor polling integrate with PASCO Capstone running on Windows.
 
-## Everything You Can Do with Capstone
+## What can it do?
 
 `.cap` file extraction, 23 curve fits, calculator formulas, live sensor polling, GUM lab reports... **and everything else you do in PASCO Capstone**, automated in plain language.
 
