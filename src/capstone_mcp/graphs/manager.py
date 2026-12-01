@@ -451,6 +451,26 @@ def _apply_uia_manual_bounds(
     return last_point
 
 
+def _has_undo_insert_item(controls: list[Control]) -> bool:
+    return any(
+        c.visible
+        and c.enabled
+        and c.control_type == "Button"
+        and "undo insert item" in c.name.casefold()
+        for c in controls
+    )
+
+
+def _has_enabled_delete_display(controls: list[Control]) -> bool:
+    return any(
+        c.visible
+        and c.enabled
+        and c.control_type == "Button"
+        and "delete selected display" in c.name.casefold()
+        for c in controls
+    )
+
+
 def create_graph(
     app: Capstone,
     handle_or_request: int | CreateGraphRequest | None = None,
@@ -494,6 +514,8 @@ def create_graph(
         raise AutomationError(msg)
 
     before_keys = {_graph_signature(c) for c in _graph_containers(snapshot.controls)}
+    before_undo_insert = _has_undo_insert_item(snapshot.controls)
+    before_delete_display = _has_enabled_delete_display(snapshot.controls)
     palette_item = matches[0]
     click_control(
         app,
@@ -517,6 +539,25 @@ def create_graph(
                 verified=True,
                 graph_name=created.name or None,
                 target_ref=created.ref,
+            )
+        if (not before_undo_insert and _has_undo_insert_item(after.controls)) or (
+            not before_delete_display and _has_enabled_delete_display(after.controls)
+        ):
+            page_view = next(
+                (
+                    c for c in after.controls
+                    if c.visible and c.automation_id.endswith(".PageView")
+                ),
+                None,
+            )
+            return CreateGraphResult(
+                detail=(
+                    "Graph inserted and confirmed via Capstone toolbar state "
+                    "('Undo Insert Item')."
+                ),
+                verified=True,
+                graph_name="Graph",
+                target_ref=page_view.ref if page_view is not None else None,
             )
     return CreateGraphResult(
         detail="Graph inserted; inspect a fresh screenshot before selecting axes.",

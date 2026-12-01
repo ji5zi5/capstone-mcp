@@ -543,3 +543,131 @@ def test_keep_sample_verifies_when_sample_row_appears(
     assert res.keep_sample is not None
     assert res.keep_sample.sample_retained is True
     assert res.keep_sample.verified is True
+
+
+def _properties_dialog_controls(*, expanded: bool, cond: str) -> list[Control]:
+    base = [
+        Control(
+            ref="ref:ok_btn", parent=None, name="OK", control_type="Button",
+            automation_id="", enabled=True, visible=True,
+            bounds=Bounds(left=848, top=1278, right=1044, bottom=1366),
+        ),
+        Control(
+            ref="ref:grp_start", parent=None, name="Start Condition",
+            control_type="CheckBox", automation_id="qtButtonPropertyBrowser.groupingButton",
+            enabled=True, visible=True, bounds=Bounds(left=162, top=524, right=1026, bottom=562),
+        ),
+        Control(
+            ref="ref:grp_stop", parent=None, name="Stop Condition",
+            control_type="CheckBox", automation_id="qtButtonPropertyBrowser.groupingButton",
+            enabled=True, visible=True, bounds=Bounds(left=162, top=710, right=1026, bottom=748),
+        ),
+    ]
+    if expanded:
+        base.extend([
+            Control(
+                ref="ref:lbl_type", parent=None, name="Condition Type", control_type="Text",
+                automation_id="qtButtonPropertyBrowser.buttonContainerFrame.propertyLabel",
+                enabled=True, visible=True, bounds=Bounds(left=182, top=594, right=588, bottom=630),
+            ),
+            Control(
+                ref="ref:combo_type", parent=None, name="", control_type="ComboBox",
+                automation_id="", enabled=True, visible=True,
+                bounds=Bounds(left=600, top=594, right=1006, bottom=630),
+            ),
+        ])
+    if expanded and cond == "Time Based":
+        base.extend([
+            Control(
+                ref="ref:lbl_delay", parent=None, name="Time Delay", control_type="Text",
+                automation_id="qtButtonPropertyBrowser.buttonContainerFrame.propertyLabel",
+                enabled=True, visible=True, bounds=Bounds(left=182, top=642, right=588, bottom=678),
+            ),
+            Control(
+                ref="ref:spin_delay", parent=None, name="", control_type="Spinner",
+                automation_id="", enabled=True, visible=True,
+                bounds=Bounds(left=600, top=642, right=1006, bottom=678),
+            ),
+        ])
+    return base
+
+
+def test_recording_condition_properties_dialog_spinner_workflow() -> None:
+    app = Capstone()
+    main_win = _make_window()
+    prop_win = Window(
+        handle=202, title="Properties", process_id=1,
+        bounds=Bounds(left=144, top=451, right=1044, bottom=1366),
+    )
+    opt_btn = Control(
+        ref="ref:opts", parent=None, name="Recording\nConditions",
+        control_type="Button",
+        automation_id="WorkbookPage.ControlBar.OptionsContainer.OptionsButton",
+        enabled=True, visible=True, bounds=Bounds(left=10, top=800, right=90, bottom=840),
+    )
+    state: dict[str, object] = {
+        "dialog": False, "expanded": False, "cond": "None", "delay": "",
+    }
+    grp_node = MagicMock()
+    grp_node.iface_toggle.ToggleState = 0
+
+    def _toggle_grp() -> None:
+        state["expanded"] = not bool(state["expanded"])
+        grp_node.iface_toggle.ToggleState = 1 if state["expanded"] else 0
+
+    grp_node.iface_toggle.Toggle.side_effect = _toggle_grp
+
+    combo_node = MagicMock(spec=["texts", "selected_text", "select"])
+    combo_node.texts.return_value = ["None", "Measurement Based", "Time Based"]
+    combo_node.selected_text.side_effect = lambda: str(state["cond"])
+    combo_node.select.side_effect = lambda val: state.__setitem__("cond", val)
+
+    spin_node = MagicMock()
+    spin_node.iface_value.CurrentValue = ""
+
+    def _set_delay(val: str) -> None:
+        state["delay"] = val
+        spin_node.iface_value.CurrentValue = val
+
+    spin_node.iface_value.SetValue.side_effect = _set_delay
+
+    def _snap(handle: int, *_args: object, **_kwargs: object) -> Snapshot:
+        if handle == 100:
+            return Snapshot(window=main_win, controls=[opt_btn], truncated=False)
+        ctrls = _properties_dialog_controls(
+            expanded=bool(state["expanded"]), cond=str(state["cond"]),
+        )
+        return Snapshot(window=prop_win, controls=ctrls, truncated=False)
+
+    app.windows = MagicMock(
+        side_effect=lambda: [main_win, prop_win] if state["dialog"] else [main_win],
+    )
+    app.snapshot = MagicMock(side_effect=_snap)
+    app.click = MagicMock(
+        side_effect=lambda _h, ref, **_kw: state.__setitem__(
+            "dialog", ref == "ref:opts",
+        ),
+    )
+    nodes: dict[str, object] = {
+        "ref:opts": object(),
+        "ref:grp_start": grp_node,
+        "ref:combo_type": combo_node,
+        "ref:spin_delay": spin_node,
+    }
+    app.control = MagicMock(side_effect=lambda ref: nodes.get(ref, object()))
+
+    res = manage_instrument(
+        app,
+        InstrumentRequest(
+            action=InstrumentAction.SET_RECORDING_CONDITION,
+            set_recording_condition=SetRecordingConditionRequest(
+                handle=100,
+                start_condition=ConditionSpec(condition_type="time", threshold=3.5),
+            ),
+        ),
+    )
+    assert res.set_recording_condition is not None
+    assert res.set_recording_condition.verified is True
+    assert state["cond"] == "Time Based"
+    assert state["delay"] == "3.5"
+    assert not state["dialog"]

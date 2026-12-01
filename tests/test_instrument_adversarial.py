@@ -137,6 +137,25 @@ def test_combo_selects_only_observed_label() -> None:
         select_observed_option(app, control("Sampling Mode", "ComboBox"), "fast_monitor")
 
 
+def test_uia_combobox_without_item_texts_uses_texts_and_matches_token() -> None:
+    app = MagicMock(spec=Capstone)
+
+    class _UiaCombo:
+        def __init__(self) -> None:
+            self.selected: list[str] = []
+
+        def texts(self) -> list[str]:
+            return ["None", "Measurement Based", "Time Based"]
+
+        def select(self, label: str) -> None:
+            self.selected.append(label)
+
+    combo = _UiaCombo()
+    app.control.return_value = combo
+    select_observed_option(app, control("", "ComboBox"), "time")
+    assert combo.selected == ["Time Based"]
+
+
 def test_recording_disconnection_becomes_domain_error() -> None:
     app = MagicMock(spec=Capstone)
     app.snapshot.return_value = snapshot(control("Record", "CheckBox", ".RecordContainer.RecordStartStopButton"))

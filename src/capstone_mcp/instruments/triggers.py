@@ -68,8 +68,8 @@ def _find_recording_conditions_toggle(controls: list[Control]) -> Control:
     raise AutomationError(msg)
 
 
-def _is_panel_open(app: Capstone, toggle_ctrl: Control) -> bool:
-    """Check if the Recording Conditions drawer is currently open."""
+def _is_panel_open(app: Capstone, toggle_ctrl: Control) -> bool | None:
+    """Return drawer toggle state, or None when a Button opens a modal dialog."""
     node = app.control(toggle_ctrl.ref)
     with contextlib.suppress(AttributeError, RuntimeError):
         if hasattr(node, "iface_toggle") and node.iface_toggle:
@@ -84,6 +84,11 @@ def _is_panel_open(app: Capstone, toggle_ctrl: Control) -> bool:
                 parsed = _as_strict_int(getattr(exp, attr, None))
                 if parsed in (0, 1, 2, 3):
                     return parsed in (1, 2)
+    if (
+        toggle_ctrl.control_type == "Button"
+        and toggle_ctrl.automation_id.endswith(_OPTIONS_BUTTON_SUFFIX)
+    ):
+        return None
     msg = "Instrument drawer state is unobservable; no toggle was sent."
     raise AutomationError(msg)
 
@@ -104,33 +109,125 @@ def _set_input_text(app: Capstone, handle: int, ctrl: Control, text: str) -> Non
             app.type_text(text)
 
 
+def _property_row_label(controls: list[Control], editor: Control) -> str:
+    """Find horizontal propertyLabel Text paired with a Qt PropertyBrowser control."""
+    mid_y = (editor.bounds.top + editor.bounds.bottom) // 2
+    labels = [
+        c.name.strip().lower()
+        for c in controls
+        if c.visible
+        and c.control_type == "Text"
+        and c.bounds.right <= editor.bounds.left + 20
+        and c.bounds.top - 8 <= mid_y <= c.bounds.bottom + 8
+        and c.name.strip()
+    ]
+    return " ".join(labels)
+
+
+def _group_vertical_band(
+    controls: list[Control],
+    prefix: str,
+) -> tuple[int, int] | None:
+    """Return vertical pixel range under 'Start Condition' or 'Stop Condition'."""
+    p_lower = f"{prefix.lower()} condition"
+    headers = sorted(
+        (
+            c for c in controls
+            if c.visible
+            and c.control_type == "CheckBox"
+            and c.automation_id.endswith("groupingButton")
+        ),
+        key=lambda c: c.bounds.top,
+    )
+    for idx, hdr in enumerate(headers):
+        if p_lower in hdr.name.strip().lower():
+            next_top = (
+                headers[idx + 1].bounds.top
+                if idx + 1 < len(headers)
+                else hdr.bounds.bottom + 1000
+            )
+            return hdr.bounds.bottom, next_top
+    return None
+
+
 def _find_condition_controls(
     controls: list[Control],
     prefix: str,
 ) -> tuple[Control | None, Control | None, Control | None]:
-    """Find type selector, operator selector, and threshold edit for a condition."""
+    """Find type selector, operator selector, and threshold input for a condition."""
     p_lower = prefix.lower()
     type_ctrl: Control | None = None
     operator_ctrl: Control | None = None
     threshold_ctrl: Control | None = None
+    band = _group_vertical_band(controls, prefix)
 
     for ctrl in controls:
         if not ctrl.visible:
             continue
         cname = ctrl.name.lower()
         aid = ctrl.automation_id.lower()
-        if p_lower not in cname and p_lower not in aid:
+        named_match = p_lower in cname or p_lower in aid
+        band_match = False
+        if band is not None:
+            mid_y = (ctrl.bounds.top + ctrl.bounds.bottom) // 2
+            band_match = band[0] <= mid_y < band[1]
+        if not named_match and not band_match:
             continue
 
+        row_label = _property_row_label(controls, ctrl) if band_match else ""
+        desc = f"{cname} {aid} {row_label}".strip()
         if ctrl.control_type in ("ComboBox", "RadioButton", "MenuItem"):
-            if "operator" in cname or "operator" in aid:
+            if "operator" in desc or "comparison" in desc:
                 operator_ctrl = ctrl
             else:
                 type_ctrl = ctrl
-        elif ctrl.control_type == "Edit":
+        elif ctrl.control_type in ("Edit", "Spinner"):
             threshold_ctrl = ctrl
 
     return type_ctrl, operator_ctrl, threshold_ctrl
+
+
+def _find_properties_dialog(app: Capstone, main_handle: int) -> int | None:
+    """Locate open Capstone ButtonPropertySplitDialog ('Properties') window."""
+    if not hasattr(app, "windows"):
+        return None
+    for win in app.windows():
+        if win.handle == main_handle:
+            continue
+        if "properties" in win.title.casefold():
+            return win.handle
+    return None
+
+
+def _expand_condition_groups(
+    app: Capstone,
+    target_handle: int,
+    request: SetRecordingConditionRequest,
+) -> None:
+    needed: list[str] = []
+    if request.start_condition is not None:
+        needed.append("start condition")
+    if request.stop_condition is not None:
+        needed.append("stop condition")
+    if not needed:
+        return
+    snap = app.snapshot(target_handle, depth=16, limit=10_000)
+    for target_name in needed:
+        hdr = next(
+            (
+                c for c in snap.controls
+                if c.visible
+                and c.control_type == "CheckBox"
+                and target_name in c.name.strip().lower()
+            ),
+            None,
+        )
+        if hdr is None:
+            continue
+        if not _is_selected_strict(app, hdr):
+            node = app.control(hdr.ref)
+            with contextlib.suppress(AttributeError, RuntimeError):
+                node.iface_toggle.Toggle()
 
 
 def _apply_condition(
@@ -199,7 +296,9 @@ def _control_matches_condition_value(
         with contextlib.suppress(AutomationError):
             norm_obs = selected_text(app, ctrl).replace("_", " ").strip().casefold()
             norm_exp = str(expected).replace("_", " ").strip().casefold()
-            return norm_obs == norm_exp
+            return norm_obs == norm_exp or bool(
+                norm_exp and norm_exp in norm_obs.split(),
+            )
         return False
     if ctrl.control_type in ("RadioButton", "MenuItem", "CheckBox"):
         return _is_selected_strict(app, ctrl)
@@ -240,6 +339,30 @@ def _verify_recording_conditions(
     return bool(checks)
 
 
+def _close_recording_conditions_ui(
+    app: Capstone,
+    request: SetRecordingConditionRequest,
+    dialog_handle: int | None,
+) -> None:
+    if dialog_handle is not None:
+        dlg_snap = app.snapshot(dialog_handle, depth=16, limit=10_000)
+        ok_btn = next(
+            (
+                c for c in dlg_snap.controls
+                if c.visible
+                and c.control_type == "Button"
+                and c.name.strip().upper() in ("OK", "CLOSE")
+            ),
+            None,
+        )
+        if ok_btn is not None:
+            click_control(app, dialog_handle, ok_btn, allow_foreground=True)
+        return
+    fresh = app.snapshot(request.handle, depth=16, limit=10_000)
+    current_toggle = _find_recording_conditions_toggle(fresh.controls)
+    click_control(app, request.handle, current_toggle, allow_foreground=True)
+
+
 def set_recording_condition(
     app: Capstone,
     request: SetRecordingConditionRequest,
@@ -261,34 +384,42 @@ def set_recording_condition(
             raise AutomationError(msg)
     snapshot = app.snapshot(request.handle, depth=16, limit=10_000)
     toggle_ctrl = _find_recording_conditions_toggle(snapshot.controls)
-    was_open = _is_panel_open(app, toggle_ctrl)
+    panel_state = _is_panel_open(app, toggle_ctrl)
 
     opened_by_tool = False
-    if not was_open:
+    is_modal_button = panel_state is None
+    if panel_state is False or is_modal_button:
         click_control(app, request.handle, toggle_ctrl, allow_foreground=True)
         opened_by_tool = True
-        snapshot = app.snapshot(request.handle, depth=16, limit=10_000)
+
+    dialog_handle = (
+        _find_properties_dialog(app, request.handle) if is_modal_button else None
+    )
+    target_handle = dialog_handle if dialog_handle is not None else request.handle
+    if is_modal_button:
+        _expand_condition_groups(app, target_handle, request)
+    target_snap = app.snapshot(target_handle, depth=16, limit=10_000)
 
     try:
         if request.start_condition is not None:
             _apply_condition(
                 app,
-                request.handle,
+                target_handle,
                 "start",
                 request.start_condition,
-                snapshot.controls,
+                target_snap.controls,
             )
 
         if request.stop_condition is not None:
             _apply_condition(
                 app,
-                request.handle,
+                target_handle,
                 "stop",
                 request.stop_condition,
-                snapshot.controls,
+                target_snap.controls,
             )
 
-        post_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+        post_snap = app.snapshot(target_handle, depth=16, limit=10_000)
         verified = _verify_recording_conditions(app, post_snap, request)
         detail = (
             "Recording conditions applied and verified."
@@ -306,9 +437,7 @@ def set_recording_condition(
         )
     finally:
         if opened_by_tool and not request.keep_open:
-            fresh = app.snapshot(request.handle, depth=16, limit=10_000)
-            current_toggle = _find_recording_conditions_toggle(fresh.controls)
-            click_control(app, request.handle, current_toggle, allow_foreground=True)
+            _close_recording_conditions_ui(app, request, dialog_handle)
 
 
 def _matches_sampling_mode_label(text: str, mode: SamplingMode) -> bool:

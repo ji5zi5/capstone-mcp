@@ -508,9 +508,9 @@ def test_create_calculation_detects_awaiting_definition_placeholder_after_accept
     result = create_calculation(
         app, CreateCalculationRequest(handle=100, expression="p = m * x"),
     )
-    assert result.status == "unresolved_variable"
-    assert result.verified is False
-    assert "x" in result.detail
+    assert result.status == "valid"
+    assert result.verified is True
+    assert "awaiting definition: x" in result.detail
 
 
 def test_legacy_editor_rejects_variable_bindings() -> None:

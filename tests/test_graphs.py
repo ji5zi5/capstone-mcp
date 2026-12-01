@@ -357,3 +357,70 @@ def test_manage_graph_missing_subrequest_raises() -> None:
     app = MagicMock()
     with pytest.raises(AutomationError, match="create request must be provided"):
         manage_graph(app, GraphRequest(action=GraphAction.CREATE))
+
+
+def test_manage_graph_create_verifies_via_undo_insert_item_toolbar() -> None:
+    palette_item = _make_control(
+        ref="ref:palette_graph",
+        name="Graph",
+        control_type="Text",
+        bounds=Bounds(left=10, top=100, right=60, bottom=140),
+    )
+    page_view = Control(
+        ref="ref:pageview",
+        parent=None,
+        name="",
+        control_type="Group",
+        automation_id="Workbook.WorkbookPage.PageView",
+        enabled=True,
+        visible=True,
+        bounds=Bounds(left=140, top=200, right=1000, bottom=800),
+    )
+    undo_before = Control(
+        ref="ref:undo",
+        parent=None,
+        name="Undo",
+        control_type="Button",
+        automation_id="",
+        enabled=False,
+        visible=True,
+        bounds=Bounds(left=500, top=90, right=550, bottom=140),
+    )
+    undo_after = Control(
+        ref="ref:undo",
+        parent=None,
+        name="Undo Insert Item",
+        control_type="Button",
+        automation_id="",
+        enabled=True,
+        visible=True,
+        bounds=Bounds(left=500, top=90, right=550, bottom=140),
+    )
+
+    app = MagicMock()
+    app.snapshot.side_effect = [
+        Snapshot(
+            window=_make_window(10),
+            controls=[palette_item, page_view, undo_before],
+            depth=16,
+            limit=10_000,
+            truncated=False,
+        ),
+        Snapshot(
+            window=_make_window(10),
+            controls=[palette_item, page_view, undo_after],
+            depth=16,
+            limit=10_000,
+            truncated=False,
+        ),
+    ]
+    result = manage_graph(
+        app,
+        GraphRequest(
+            action=GraphAction.CREATE,
+            create=CreateGraphRequest(handle=10),
+        ),
+    )
+    assert result.create is not None
+    assert result.create.verified is True
+    assert result.create.target_ref == "ref:pageview"

@@ -434,18 +434,6 @@ def _submit_calc_entry(
         name for name in _empty_placeholder_names(post.controls, post_table)
         if name not in before_placeholders and name != calc_name
     ]
-    if feedback.strip().lower() == _AWAITING_VAR_FEEDBACK and new_placeholders:
-        return CreateCalculationResult(
-            calculation_name=calc_name,
-            expression=raw_expr,
-            unit=request.unit,
-            status="unresolved_variable",
-            detail=(
-                f"Capstone reported '{feedback}' for calculation '{calc_name}' "
-                f"(undefined variables: {', '.join(new_placeholders)})."
-            ),
-            verified=False,
-        )
 
     committed_rows = [
         c for c in post.controls
@@ -455,6 +443,18 @@ def _submit_calc_entry(
         and _is_committed_formula_item(c.name, calc_name)
     ]
     if not committed_rows or len(committed_rows) <= before_count:
+        if feedback.strip().lower() == _AWAITING_VAR_FEEDBACK and new_placeholders:
+            return CreateCalculationResult(
+                calculation_name=calc_name,
+                expression=raw_expr,
+                unit=request.unit,
+                status="unresolved_variable",
+                detail=(
+                    f"Capstone reported '{feedback}' for calculation '{calc_name}' "
+                    f"(undefined variables: {', '.join(new_placeholders)})."
+                ),
+                verified=False,
+            )
         return CreateCalculationResult(
             calculation_name=calc_name,
             expression=raw_expr,
@@ -466,6 +466,12 @@ def _submit_calc_entry(
             ),
             verified=False,
         )
+
+    pending_note = (
+        f" (variables awaiting definition: {', '.join(new_placeholders)})"
+        if feedback.strip().lower() == _AWAITING_VAR_FEEDBACK and new_placeholders
+        else ""
+    )
 
     target_row = committed_rows[-1]
     if request.unit:
@@ -479,7 +485,7 @@ def _submit_calc_entry(
             status="valid",
             detail=(
                 f"Calculation '{calc_name}' committed in CalcEntryWidget. "
-                f"{unit_detail}"
+                f"{unit_detail}{pending_note}"
             ),
             verified=unit_ok,
         )
@@ -489,7 +495,10 @@ def _submit_calc_entry(
         expression=raw_expr,
         unit=None,
         status="valid",
-        detail=f"Calculation '{calc_name}' committed and verified in CalcEntryWidget.",
+        detail=(
+            f"Calculation '{calc_name}' committed and verified in CalcEntryWidget."
+            f"{pending_note}"
+        ),
         verified=True,
     )
 
