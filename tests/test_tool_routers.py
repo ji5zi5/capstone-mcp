@@ -40,7 +40,7 @@ from capstone_mcp.tools import (
 def test_server_has_all_tool_domains_registered() -> None:
     """Verify that MCP server registers tools from all domain routers."""
     tool_names = {t.name for t in MCP._tool_manager.list_tools()}
-    assert len(tool_names) <= 22
+    assert len(tool_names) <= 23
 
     # 1. File tools
     expected_files = {
@@ -70,6 +70,7 @@ def test_server_has_all_tool_domains_registered() -> None:
     expected_physics = {
         "capstone_plot",
         "capstone_linear_fit",
+        "capstone_analyze_data",
         "capstone_compare_runs",
         "capstone_create_calculation",
         "capstone_generate_lab_report",
@@ -122,8 +123,9 @@ def test_isolated_router_registration() -> None:
     # Physics router
     mcp_physics = FastMCP("test-physics")
     physics_tools = register_physics_tools(mcp_physics, mock_native)
-    assert len(physics_tools) == 7
-    assert len(mcp_physics._tool_manager.list_tools()) == 7
+    assert len(physics_tools) == 8
+    assert len(mcp_physics._tool_manager.list_tools()) == 8
+    assert "capstone_analyze_data" in physics_tools
 
     # Run router
     mcp_runs = FastMCP("test-runs")

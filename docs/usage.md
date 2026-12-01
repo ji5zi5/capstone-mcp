@@ -45,7 +45,9 @@ MCP 연결을 마쳤다면 AI 클라이언트의 채팅창에서 작업을 요�
 
 결과의 `diagnostics`에 잔차, 레버리지, Cook의 거리, 인접 잔차 상관이 있습니다. 회귀는 입력 표본 전체로 계산합니다. 표본별 진단 배열은 처음 256개까지 반환하고 `sample_count`·`truncated`로 범위를 표시합니다. 영향 표본의 인덱스도 최대 256개이며 전체 개수는 `influential_count`입니다. Cook의 거리 기준은 검토할 표본을 찾는 데 사용합니다.
 
-`capstone_compare_runs`에는 같은 단위로 측정한 회차별 이름과 표본을, `capstone_plot`에는 좌표와 축 라벨을 전달합니다. 원본 파일, 데이터셋 인덱스, 회차와 축 단위를 분석 결과에 함께 기록하세요.
+`capstone_compare_runs`에는 같은 단위로 측정한 회차별 이름과 표본을, `capstone_plot`에는 좌표와 축 라벨을 전달합니다.
+
+복합 분석에는 **`capstone_analyze_data`**를 사용하세요. `source_path`(`.cap`/`.csv`)와 `x_dataset` / `y_dataset`(인덱스, ID, 이름 또는 `@independent`)을 직접 넘기면 배열을 복사하지 않고 `summary`, `linear`, `weighted_linear`, `polynomial`, `exponential`, `sinusoid`, `phase_diff`, `fft`, `derivative`, `integral`, `compare_datasets`를 한 번에 실행합니다. 원본 파일, 데이터셋 인덱스, 회차와 축 단위를 분석 결과에 함께 기록하세요.
 
 ## 그래프 읽기와 피팅
 
@@ -103,7 +105,7 @@ Remove-Item Env:QTWEBENGINE_REMOTE_DEBUGGING
 {"experiment_id":"photoelectric_effect","action":"analyze","parameters":{"wavelengths_nm":[436,546,577],"stopping_voltages_v":[1.25,0.68,0.55]}}
 ```
 
-RLC 공진, 강제진동, 단열기체, 슬릿 회절도 각 실험의 측정 배열을 입력합니다. `success`와 `phase_results`에서 실제로 완료된 단계를 확인합니다. 장비를 자동 구성하거나 센서 측정을 대신 수행하는 경로는 구현되지 않았습니다.
+RLC 공진, 강제진동, 단열기체, 슬릿 회절, 빛의 편광, RC 회로, 기주공명 FFT, 운동량 보존, 뉴턴 제2법칙(총 10종)도 각 실험의 측정 배열을 입력해 분석할 수 있습니다. `success`와 `phase_results`에서 실제로 완료된 단계를 확인합니다. 장비를 자동 구성하거나 센서 측정을 대신 수행하는 경로는 구현되지 않았습니다.
 
 `capstone_generate_lab_report`는 저장 데이터 또는 명시적 입력에서 보고서를 만듭니다. 여러 회차나 축 후보가 있을 때는 파일에서 확인한 `run_id`와 `axes`를 사용합니다. 아래는 파일 선택과 출력 형식의 예제입니다.
 

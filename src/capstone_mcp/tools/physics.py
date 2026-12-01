@@ -21,6 +21,11 @@ from capstone_mcp.analysis import (
 )
 from capstone_mcp.automation_models import NativeRequest
 from capstone_mcp.calculator import CreateCalculationResult
+from capstone_mcp.offline_analysis import (
+    AnalyzeDataRequest,
+    AnalyzeDataResult,
+    execute_offline_analysis,
+)
 from capstone_mcp.plotting import PlotInput, render_plot
 from capstone_mcp.recipes import (
     ExperimentMacroResult,
@@ -236,11 +241,11 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
     ) -> ExperimentMacroResult:
         """Analyze supplied measurements for a supported physics experiment.
 
-        Use action='analyze' with measured arrays in parameters. The supported
-        experiment IDs are photoelectric_effect, rlc_resonance,
-        forced_harmonic_oscillation (alias forced_oscillation), adiabatic_gas,
-        slit_diffraction and polarization (alias malus). For example,
-        photoelectric_effect accepts wavelengths_nm and stopping_voltages_v.
+        Use action='analyze' with measured arrays in parameters. Supported IDs:
+        photoelectric_effect, rlc_resonance, forced_harmonic_oscillation
+        (forced_oscillation), adiabatic_gas (heat_engine), slit_diffraction,
+        polarization (malus), rc_circuit (rc), wave_resonance (fft_resonance),
+        momentum_conservation (collision), and newton_second_law.
 
         'acquire' accepts previously recorded inputs. Automatic apparatus setup
         and live acquisition are unavailable. 'run' stops at the first failed
@@ -256,6 +261,31 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
             ),
         )
 
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Run offline numerical and file data analysis",
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        ),
+    )
+    async def capstone_analyze_data(
+        request: AnalyzeDataRequest,
+    ) -> AnalyzeDataResult:
+        """Analyze inline samples or saved .cap/.csv datasets directly offline.
+
+        Actions:
+        - summary: 1D/2D descriptive stats (count, mean, std_dev, min, max, peak)
+        - linear / weighted_linear / polynomial: OLS, weighted, or QR polynomial fit
+        - exponential: 2- or 3-parameter decay/growth (tau, offset, amplitude)
+        - sinusoid / phase_diff: harmonic fit and relative phase lead/lag
+        - fft: Hann/rectangular windowed single-sided DFT/FFT power spectrum
+        - derivative / integral: finite-difference dy/dx and trapezoidal integral
+        - compare_datasets: direct comparison across .cap/.csv datasets or runs
+        """
+        return await anyio.to_thread.run_sync(execute_offline_analysis, request)
+
     return {
         "capstone_guide": capstone_guide,
         "capstone_plot": capstone_plot,
@@ -264,5 +294,6 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
         "capstone_create_calculation": capstone_create_calculation,
         "capstone_generate_lab_report": capstone_generate_lab_report,
         "capstone_run_experiment_macro": capstone_run_experiment_macro,
+        "capstone_analyze_data": capstone_analyze_data,
     }
 

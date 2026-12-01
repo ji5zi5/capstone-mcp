@@ -233,15 +233,20 @@ def read_saved_run_data(
         datasets = [
             (i, d) for i, d in datasets if (d.run_number, _run_id(d)) == selected
         ]
-    series = {}
-    for _, dataset in datasets:
+    series: dict[str, DataSeries] = {}
+    for index, dataset in datasets:
         channel = _dependent_series(dataset)
         if not any(value is not None for value in channel.values):
             continue
-        if channel.name in series:
-            msg = f"Duplicate saved channel {channel.name!r} in the selected data."
-            raise ValueError(msg)
-        series[channel.name] = channel
+        key = channel.name
+        if key in series:
+            suffix = dataset.source_euid or f"dataset-{index}"
+            disambiguated = f"{channel.name} [{suffix}]"
+            if disambiguated in series:
+                msg = f"Duplicate saved channel {channel.name!r} in the selected data."
+                raise ValueError(msg)
+            key = disambiguated
+        series[key] = channel
     paired = _saved_series(path, datasets, *axes) if axes is not None else None
     return SavedRunData(
         series=series,

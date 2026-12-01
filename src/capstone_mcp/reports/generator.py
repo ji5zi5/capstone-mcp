@@ -14,6 +14,7 @@ from capstone_mcp.data_sources.adapters.capfile import read_saved_run_data
 from capstone_mcp.data_sources.adapters.csv_file import read_csv_all_columns
 from capstone_mcp.numerics import (
     compute_series_summary,
+    fit_exponential_decay,
     fit_linear_series,
 )
 from capstone_mcp.numerics.regression import strictly_monotonic
@@ -58,7 +59,11 @@ _PHYSICAL_FIT_AXES: Final = {
     "rlc_resonance": ("Frequency", "Resistor Voltage"),
     "adiabatic_gas": ("Volume", "Pressure"),
     "polarization": ("Angle", "Light Intensity"),
+    "rc_circuit": ("Time", "Voltage"),
+    "newton_second_law": ("Acceleration", "Force"),
 }
+
+PASCO_RADIAN_UNIT_ID: Final[str] = "2560"
 
 
 def _require_finite(values: Sequence[float]) -> None:
@@ -494,6 +499,54 @@ _CANONICAL_EXPERIMENT_METADATA: Final[
             "What optical alignment or stray light accounts for background I_bg?",
         ],
     ),
+    "rc_circuit": (
+        "RC Circuit Transient & Time Constant Measurement",
+        "Electromagnetism & AC/DC Circuits",
+        ["PASCO 850/550 Interface", "Resistor & Capacitor Board", "Voltage Sensor"],
+        "Exponential voltage charging and discharging verification for tau = R*C.",
+        ["V(t) = V_0 * exp(-t / tau)", "V(t) = V_max * (1 - exp(-t / tau))"],
+        {"Sensor 1": "Voltage"},
+        [
+            "How closely does the fitted time constant tau match R*C?",
+            "What circuit impedance or capacitor leakage effects shift tau?",
+        ],
+    ),
+    "wave_resonance": (
+        "Acoustic & Air-Column Standing Wave Resonance",
+        "Waves & Acoustics",
+        ["Resonance Tube", "Speaker / Signal Generator", "Sound Sensor"],
+        "Measurement of standing wave harmonics and determination of sound speed.",
+        ["f_n = n * v / (2*L) (open)", "f_n = (2n-1) * v / (4*L) (closed)"],
+        {"Sensor 1": "Sound Intensity / Voltage"},
+        [
+            "Do observed peak ratios follow open or closed pipe harmonics?",
+            "How does ambient temperature affect the speed of sound?",
+        ],
+    ),
+    "momentum_conservation": (
+        "Linear Momentum & Kinetic Energy Conservation",
+        "Classical Mechanics",
+        ["Dynamics Track", "Two Smart Carts", "Magnetic / Velcro Bumpers"],
+        "Comparison of total momentum and kinetic energy before and after collisions.",
+        ["P_total = m1*v1 + m2*v2", "K_total = 0.5*m1*v1^2 + 0.5*m2*v2^2"],
+        {"Sensor 1": "Cart 1 Velocity", "Sensor 2": "Cart 2 Velocity"},
+        [
+            "Why is total linear momentum conserved across impacts?",
+            "Where is lost kinetic energy dissipated in inelastic collisions?",
+        ],
+    ),
+    "newton_second_law": (
+        "Newton's Second Law & Constant Acceleration",
+        "Classical Mechanics",
+        ["Dynamics Track", "Smart Cart", "Force Sensor", "Hanging Mass"],
+        "Verification of net force F = m*a and quadratic kinematics x(t).",
+        ["F_net = m * a", "x(t) = x_0 + v_0*t + 0.5*a*t^2"],
+        {"Sensor 1": "Force", "Sensor 2": "Position / Acceleration"},
+        [
+            "What physical effect explains the non-zero Force intercept at a = 0?",
+            "How does hanging mass affect total accelerating inertia?",
+        ],
+    ),
 }
 
 
@@ -567,6 +620,16 @@ def _canonical_fallback_series(experiment_id: str) -> dict[str, list[float]]:
         ]
         active_series["Angle"] = angles
         active_series["Light Intensity"] = intensities
+    elif experiment_id == "rc_circuit":
+        times = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5]
+        voltages = [5.0 * math.exp(-t / 0.5) for t in times]
+        active_series["Time"] = times
+        active_series["Voltage"] = voltages
+    elif experiment_id == "newton_second_law":
+        accels = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+        forces = [0.5 * a + 0.02 for a in accels]
+        active_series["Acceleration"] = accels
+        active_series["Force"] = forces
     else:
         active_series["x"] = [1.0, 2.0, 3.0, 4.0, 5.0]
         active_series["y"] = [2.0, 4.0, 6.0, 8.0, 10.0]
@@ -662,12 +725,19 @@ def _fit_adiabatic(
 def _fit_polarization(
     x_vals: list[float],
     y_vals: list[float],
+    *,
+    x_unit: str = "",
 ) -> tuple[RegressionSummary, list[ErrorAnalysisRow], str]:
-    fit = fit_malus_law(x_vals, y_vals)
+    angles_deg = (
+        [math.degrees(val) for val in x_vals]
+        if x_unit == PASCO_RADIAN_UNIT_ID
+        else x_vals
+    )
+    fit = fit_malus_law(angles_deg, y_vals)
     theta0 = fit["axis_offset_deg"]
     i_max = fit["max_intensity"]
     i_bg = fit["background_intensity"]
-    basis_x = [math.cos(math.radians(angle - theta0)) ** 2 for angle in x_vals]
+    basis_x = [math.cos(math.radians(angle - theta0)) ** 2 for angle in angles_deg]
     sign = "+" if i_bg >= 0 else "-"
     reg = RegressionSummary(
         model_name="Malus's Law Fit (I = I_bg + I_max * cos^2(theta - theta_0))",
@@ -688,6 +758,37 @@ def _fit_polarization(
         y_vals,
         fit=(i_max, i_bg),
         labels=("cos^2(theta - theta_0)", "Light Intensity"),
+    )
+    return reg, [], plot
+
+
+def _fit_rc_circuit(
+    x_vals: list[float],
+    y_vals: list[float],
+) -> tuple[RegressionSummary, list[ErrorAnalysisRow], str]:
+    with_offset = y_vals[-1] > y_vals[0] or min(y_vals) <= 0.0
+    exp_fit = fit_exponential_decay(x_vals, y_vals, with_offset=with_offset)
+    tau_str = f"{exp_fit.tau:.4f} s" if exp_fit.tau is not None else "n/a"
+    sign = "+" if exp_fit.amplitude_at_start >= 0 else "-"
+    reg = RegressionSummary(
+        model_name="RC Exponential Fit (V = V_offset + A * exp(-t / tau))",
+        slope=exp_fit.rate,
+        intercept=exp_fit.offset,
+        r_squared=exp_fit.r_squared,
+        equation=(
+            f"V(t) = {exp_fit.offset:.3f} {sign} {abs(exp_fit.amplitude_at_start):.3f}"
+            f" * exp({exp_fit.rate:.4f}*(t - {exp_fit.x_start:.3f}))  [tau={tau_str}]"
+        ),
+        x_variable="Time",
+        y_variable="Voltage",
+        x_unit="s",
+        y_unit="V",
+    )
+    plot = generate_ascii_plot(
+        x_vals,
+        y_vals,
+        fit=None,
+        labels=("Time", "Voltage"),
     )
     return reg, [], plot
 
@@ -715,37 +816,71 @@ def _fit_general(
     return reg, errs, plot
 
 
+def _extract_finite_xy(
+    active_series: dict[str, list[float]],
+) -> tuple[str, str, list[float], list[float]] | None:
+    series_keys = list(active_series.keys())
+    if len(series_keys) < MIN_REGRESSION_POINTS:
+        return None
+    x_key, y_key = series_keys[0], series_keys[1]
+    raw_x, raw_y = active_series[x_key], active_series[y_key]
+    if len(raw_x) != len(raw_y):
+        return None
+    paired = [
+        (x, y)
+        for x, y in zip(raw_x, raw_y, strict=True)
+        if math.isfinite(x) and math.isfinite(y)
+    ]
+    if len(paired) < MIN_REGRESSION_POINTS:
+        return None
+    x_vals, y_vals = [p[0] for p in paired], [p[1] for p in paired]
+    if min(x_vals) == max(x_vals):
+        return None
+    return x_key, y_key, x_vals, y_vals
+
+
 def _compute_fit(
     experiment_id: str,
     active_series: dict[str, list[float]],
     units_map: dict[str, str],
+    *,
+    raw_units_map: dict[str, str] | None = None,
 ) -> tuple[RegressionSummary | None, list[ErrorAnalysisRow], str]:
-    series_keys = list(active_series.keys())
-    if len(series_keys) < MIN_REGRESSION_POINTS:
+    extracted = _extract_finite_xy(active_series)
+    if extracted is None:
         return None, [], ""
-
-    x_key, y_key = series_keys[0], series_keys[1]
-    raw_x, raw_y = active_series[x_key], active_series[y_key]
-    if len(raw_x) != len(raw_y):
-        return None, [], ""
-    x_vals: list[float] = []
-    y_vals: list[float] = []
-    for x, y in zip(raw_x, raw_y, strict=True):
-        if math.isfinite(x) and math.isfinite(y):
-            x_vals.append(x)
-            y_vals.append(y)
-    if len(x_vals) < MIN_REGRESSION_POINTS or min(x_vals) == max(x_vals):
-        return None, [], ""
+    x_key, y_key, x_vals, y_vals = extracted
 
     if experiment_id == "adiabatic_gas":
         return _fit_adiabatic(x_vals, y_vals)
     if experiment_id == "polarization":
-        return _fit_polarization(x_vals, y_vals)
+        x_unit = (raw_units_map or {}).get(x_key, "")
+        return _fit_polarization(x_vals, y_vals, x_unit=x_unit)
+    if experiment_id == "rc_circuit":
+        return _fit_rc_circuit(x_vals, y_vals)
 
     return _fit_general(
         experiment_id, x_vals, y_vals, (x_key, y_key),
         (units_map.get(x_key, ""), units_map.get(y_key, "")),
     )
+
+
+def _matching_saved_experiment_id(
+    experiment_id: str,
+    saved: SavedRunData | None,
+) -> str:
+    if saved is None or saved.pair is None:
+        return "generic"
+    expected_axes = _PHYSICAL_FIT_AXES.get(experiment_id)
+    if expected_axes is None:
+        return "generic"
+    x_name = saved.pair[0].name.strip().casefold()
+    y_name = saved.pair[1].name.strip().casefold()
+    exp_x = expected_axes[0].strip().casefold()
+    exp_y = expected_axes[1].strip().casefold()
+    if (exp_x in x_name and exp_y in y_name) or (x_name == exp_x and y_name == exp_y):
+        return experiment_id
+    return "generic"
 
 
 def _with_placeholders(series: DataSeries) -> list[float]:
@@ -858,9 +993,21 @@ def generate_report(  # noqa: PLR0913
         "Position": "m",
         "Angle": "deg",
         "Light Intensity": "V",
+        "Time": "s",
+        "Voltage": "V",
+        "Acceleration": "m/s^2",
+        "Force": "N",
         "x": "",
         "y": "",
     }
+    raw_units_map = (
+        {key: series.units for key, series in saved.series.items()}
+        if saved is not None
+        else {}
+    )
+    if saved is not None and saved.pair is not None:
+        raw_units_map[saved.pair[0].name] = saved.pair[0].units
+        raw_units_map[saved.pair[1].name] = saved.pair[1].units
     if saved is not None:
         units_map = {
             key: f"Capstone unit ID {series.units}" if series.units else ""
@@ -876,10 +1023,16 @@ def generate_report(  # noqa: PLR0913
     ]
 
     plotted_data = _fit_series(experiment_id, active_series, saved)
+    fit_experiment_id = (
+        experiment_id
+        if saved is None
+        else _matching_saved_experiment_id(experiment_id, saved)
+    )
     regression, error_analysis, ascii_plot = _compute_fit(
-        experiment_id if saved is None else "generic",
+        fit_experiment_id,
         active_series if plotted_data is None else plotted_data,
         units_map,
+        raw_units_map=raw_units_map,
     )
 
     run_name = None if saved is None else saved.run_id

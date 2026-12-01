@@ -89,10 +89,10 @@ def test_acquisition_job_delegation_to_jobs_instance() -> None:
 
 
 def test_fastmcp_tool_surface_ceiling() -> None:
-    """Ensure FastMCP tool surface remains bounded within token budget (<= 22 tools)."""
+    """Ensure FastMCP tool surface remains bounded within token budget (<= 23 tools)."""
     tools = server.MCP._tool_manager.list_tools()
     tool_names = {t.name for t in tools}
-    assert len(tool_names) <= 22
+    assert len(tool_names) <= 23
     assert "capstone_attach" in tool_names
     assert "capstone_windows" in tool_names
     assert "capstone_snapshot" in tool_names
@@ -109,6 +109,7 @@ def test_fastmcp_tool_surface_ceiling() -> None:
     assert "capstone_file_datasets" in tool_names
     assert "capstone_extract_dataset" in tool_names
     assert "capstone_linear_fit" in tool_names
+    assert "capstone_analyze_data" in tool_names
     assert "capstone_plot" in tool_names
     assert "capstone_compare_runs" in tool_names
     assert "capstone_create_calculation" in tool_names
@@ -129,6 +130,7 @@ def test_systematic_tool_annotations() -> None:
         "capstone_file_datasets",
         "capstone_extract_dataset",
         "capstone_linear_fit",
+        "capstone_analyze_data",
         "capstone_plot",
         "capstone_compare_runs",
     ]

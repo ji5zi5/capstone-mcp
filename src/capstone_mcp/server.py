@@ -215,6 +215,7 @@ def capstone_cancel_acquisition(job_id: str) -> JobStatus:
 
 capstone_run_experiment_macro = _physics_tools["capstone_run_experiment_macro"]
 capstone_generate_lab_report = _physics_tools["capstone_generate_lab_report"]
+capstone_analyze_data = _physics_tools["capstone_analyze_data"]
 capstone_manage_run = _run_tools["capstone_manage_run"]
 
 # ---------------------------------------------------------------------------
@@ -435,6 +436,7 @@ __all__ = [
     "capstone_acquisition_job",
     "capstone_active_displays_resource",
     "capstone_active_runs_resource",
+    "capstone_analyze_data",
     "capstone_attach",
     "capstone_cancel_acquisition",
     "capstone_generate_lab_report",

@@ -34,7 +34,7 @@ async def test_real_stdio_guide_and_archive_page_without_capstone(tmp_path: Path
             await session.initialize()
             tools = await session.list_tools()
             assert "capstone_guide" in {tool.name for tool in tools.tools}
-            assert len(tools.tools) <= 22
+            assert len(tools.tools) <= 23
             guide = await session.call_tool("capstone_guide", {"topic": "files"})
             assert not guide.isError
             result = await session.call_tool("capstone_extract_dataset", {

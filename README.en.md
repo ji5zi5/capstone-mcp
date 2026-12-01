@@ -35,11 +35,11 @@ PASCO Capstone MCP is an unofficial Model Context Protocol (MCP) server for **op
 | Task | Capabilities |
 | :--- | :--- |
 | Read saved experiments | Inspect settings, runs, units, and saved graphs in `.cap` files, and parse strict ISO 8601 CSV time axes safely. |
-| Analyze measurements | Plot paired samples, run OLS and inverse-variance weighted linear regression, Cook's distance, and Hann/rectangular FFT power spectra. |
+| Analyze measurements | Run offline summaries, OLS/weighted/polynomial/exponential/sinusoidal (and phase difference) fits, Hann/rectangular FFT spectra, numerical derivatives/integrals, Cook's distance diagnostics, and direct `.cap`/`.csv` dataset analysis via `capstone_analyze_data`. |
 | Operate Capstone UI | Inspect windows/controls, capture screenshots, dismiss delayed software update prompts safely, and drive Windows 11 Open/Save/Export dialogs. |
 | Displays & calculator | Manage graphs (axes, 23 built-in fits, ownership-checked `Copy Display`), pages/tables/Digits/Scope/FFT layouts, and `CalcEntryWidget` formulas & units. |
 | Work with instruments | Poll live sensor/measurement channels over local CDP (`127.0.0.1:9222`), configure rates, timers, or manual samples. (Physical 850/550 equipment requires real-device verification.) |
-| Analyze physics experiments | Analyze photoelectric, polarization (Malus's law), RLC, forced oscillation, adiabatic gas, and single/double-slit diffraction (with GUM uncertainty) data, and render Markdown/HTML lab reports. |
+| Analyze physics experiments | Analyze photoelectric, polarization (Malus's law), RLC resonance, forced oscillation, adiabatic gas/heat engine, slit diffraction, RC circuit, wave/air-column FFT resonance, momentum conservation, and Newton's 2nd law (10 recipes) with Markdown/HTML reports. |
 
 ## Getting started
 
@@ -68,7 +68,7 @@ Add this entry to the `mcpServers` config of any MCP-compatible client (Claude D
 }
 ```
 
-Apply the configuration or restart the client and verify that the 22 `capstone_*` tools (such as `capstone_file_datasets` and `capstone_manage_graph`) appear. Your client launches the `stdio` server automatically.
+Apply the configuration or restart the client and verify that the 23 `capstone_*` tools (such as `capstone_file_datasets`, `capstone_analyze_data`, and `capstone_manage_graph`) appear. Your client launches the `stdio` server automatically.
 
 <details>
 <summary><strong>Custom Capstone executable path (<code>CAPSTONE_EXECUTABLE</code>)</strong></summary>

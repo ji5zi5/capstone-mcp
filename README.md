@@ -35,11 +35,11 @@ PASCO Capstone MCP는 AI 클라이언트에서 **PASCO Capstone 화면 조작, `
 | 작업 | 제공 기능 |
 | :--- | :--- |
 | 실험 파일 분석 | `.cap` 설정·데이터셋·회차·단위·저장 그래프를 추출하고, CSV의 strict ISO 8601 벽시계 시간축·원점·단위를 안전하게 파싱합니다. |
-| 수치·스펙트럼 분석 | 짝지은 표본 산점도, 일반/가중 선형 회귀, Cook's distance, Hann/직사각 창 FFT 전력 스펙트럼 및 회차 비교를 수행합니다. |
+| 수치·스펙트럼 분석 | `capstone_analyze_data` 및 회귀·비교 도구를 통해 `.cap`/`.csv` 직접 분석, OLS·가중·다항·지수·정현파(위상차) 피팅, Hann/직사각 창 FFT 전력 스펙트럼, 수치 미·적분(`dy/dx`, `∫y dx`) 및 Cook's distance 진단을 수행합니다. |
 | Capstone 앱 조작 | 창·컨트롤 조회, 스크린샷, 안전 모달/업데이트 팝업 가드, Windows 11 파일 열기/저장/CSV 내보내기를 지원합니다. |
 | 그래프·디스플레이·계산기 | 그래프(축·23종 피팅·`Copy Display` 클립보드 소유권 검증), 페이지/표/Digits/Scope/FFT 배치 및 계산기(`CalcEntryWidget`) 수식·단위 등록을 지원합니다. |
 | 센서·기록 | 로컬 CDP(`127.0.0.1:9222`) 기반 센서·측정량 읽기, 샘플링 속도·타이머 조건·수동 표본 요청을 지원합니다. (물리 850/550 장비 제어는 실장비 검증 필요) |
-| 물리 실험·보고서 | 광전효과·편광(Malus 법칙)·RLC·강제진동·단열기체·단일/이중 슬릿 회절(GUM 불확도 포함)을 분석하고 Markdown·HTML 보고서를 생성합니다. |
+| 물리 실험·보고서 | 광전효과·편광(Malus 법칙)·RLC·강제진동·단열기체·단일/이중 슬릿 회절·RC 회로·기주공명 FFT·운동량 보존·뉴턴 제2법칙(10종)을 분석하고 Markdown·HTML 보고서를 생성합니다. |
 
 ## 시작하기
 
@@ -68,7 +68,7 @@ Claude Desktop, Cursor, Antigravity 등 MCP 호환 클라이언트의 설정(`mc
 }
 ```
 
-설정을 적용하거나 클라이언트를 다시 시작한 뒤 `capstone_file_datasets`, `capstone_manage_graph` 등 22개 도구가 표시되는지 확인하세요. 클라이언트가 `stdio` 프로세스를 직접 띄우므로 별도 터미널을 열어 둘 필요가 없습니다.
+설정을 적용하거나 클라이언트를 다시 시작한 뒤 `capstone_file_datasets`, `capstone_analyze_data`, `capstone_manage_graph` 등 23개 도구가 표시되는지 확인하세요. 클라이언트가 `stdio` 프로세스를 직접 띄우므로 별도 터미널을 열어 둘 필요가 없습니다.
 
 <details>
 <summary><strong>Capstone 설치 경로를 직접 지정하려면 (<code>CAPSTONE_EXECUTABLE</code>)</strong></summary>

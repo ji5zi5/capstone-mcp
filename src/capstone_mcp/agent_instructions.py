@@ -59,8 +59,12 @@ SAVED DATA AND ANALYSIS
 2. Page capstone_extract_dataset by dataset_index, offset and limit. Pair
    samples by run and matching coordinates. Preserve missing values and
    report gaps. An index axis is a sample number. Use source metadata for time.
-3. Use capstone_linear_fit(samples) for paired x and y, capstone_plot(samples)
-   for a PNG and capstone_compare_runs(runs) for same-unit named series.
+3. Use capstone_analyze_data for offline summary, linear/weighted/polynomial
+   regression, exponential decay, sinusoid/phase difference, FFT power
+   spectrum, numerical derivative/integral, and direct .cap/.csv dataset
+   analysis without copying large arrays into prompts. Use capstone_linear_fit(samples)
+   for paired x and y, capstone_plot(samples) for a PNG, and
+   capstone_compare_runs(runs) for same-unit named series.
    OLS uses all supplied points. Per-point residuals, leverage, Cook's distance
    and influence indices are capped at 256 and provide truncation metadata.
 """,

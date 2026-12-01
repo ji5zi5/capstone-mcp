@@ -61,4 +61,4 @@ jobs:
         run: |
           uv run --no-sync pytest tests/test_cross_platform_import.py tests/test_packaging_metadata.py
           whl=$(ls dist/*.whl | head -n 1)
-          uv run --isolated --no-project --with "$whl" python -c "import asyncio; from capstone_mcp.server import MCP; tools = asyncio.run(MCP.list_tools()); assert len(tools) == 22, len(tools); print('tools:', len(tools))"
+          uv run --isolated --no-project --with "$whl" python -c "import asyncio; from capstone_mcp.server import MCP; tools = asyncio.run(MCP.list_tools()); assert len(tools) == 23, len(tools); print('tools:', len(tools))"

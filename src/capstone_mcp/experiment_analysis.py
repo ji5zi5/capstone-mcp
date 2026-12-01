@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -292,4 +293,198 @@ def compare_cap_datasets(
     return CapRunComparisonResult(
         datasets=provenances,
         comparison=compare_runs(runs),
+    )
+
+
+def _matches_saved_run(dataset: CapDataSet, run_id: str | None) -> bool:
+    if run_id is None:
+        return True
+    if run_id == dataset.run_name:
+        return True
+    return (
+        dataset.run_number is not None
+        and run_id == f"Run #{dataset.run_number}"
+    )
+
+
+def resolve_cap_dataset(
+    datasets: list[CapDataSet],
+    selector: int | str,
+    *,
+    run_id: str | None = None,
+) -> tuple[int, CapDataSet]:
+    """Resolve a .cap dataset by zero-based index, dataset_id, or measurement name."""
+    if isinstance(selector, int):
+        idx, ds = _select_dataset(datasets, CapDatasetSelection(index=selector))
+        if not _matches_saved_run(ds, run_id):
+            msg = f"Dataset index {idx} does not belong to saved run {run_id!r}."
+            raise ExperimentAnalysisError(msg)
+        return idx, ds
+
+    exact_id = [
+        (i, ds)
+        for i, ds in enumerate(datasets)
+        if ds.data_set_id == selector and _matches_saved_run(ds, run_id)
+    ]
+    if len(exact_id) == 1:
+        return exact_id[0]
+    if len(exact_id) > 1:
+        msg = f"Dataset ID {selector!r} is ambiguous in this file."
+        raise ExperimentAnalysisError(msg)
+
+    target = unicodedata.normalize("NFC", selector.strip()).casefold()
+    scoped = [
+        (i, ds) for i, ds in enumerate(datasets) if _matches_saved_run(ds, run_id)
+    ]
+    matches = [
+        (i, ds)
+        for i, ds in scoped
+        if target
+        and any(
+            target == unicodedata.normalize("NFC", label.strip()).casefold()
+            for label in (ds.source_name, ds.name, ds.source_euid)
+            if label
+        )
+    ]
+    if not matches and target:
+        matches = [
+            (i, ds)
+            for i, ds in scoped
+            if any(
+                target in unicodedata.normalize("NFC", label).casefold()
+                for label in (ds.source_name, ds.name)
+                if label
+            )
+        ]
+    if len(matches) != 1:
+        msg = (
+            f"Dataset selector {selector!r} matched {len(matches)} saved series"
+            + ("; specify dataset index or run_id." if matches else ".")
+        )
+        raise ExperimentAnalysisError(msg)
+    return matches[0]
+
+
+def _independent_float_values(dataset: CapDataSet, *, kind: str) -> list[float]:
+    if kind == "sample_index":
+        return [float(i) for i in dataset.sample_indices]
+    values: list[float] = []
+    for idx, coord in enumerate(dataset.independent_values):
+        if coord is None or not coord.is_finite():
+            msg = (
+                f"Dataset has a missing or non-finite independent coordinate "
+                f"at position {idx}."
+            )
+            raise ExperimentAnalysisError(msg)
+        converted = float(coord)
+        if not math.isfinite(converted):
+            msg = (
+                f"Dataset independent coordinate {idx} exceeds finite "
+                "floating-point precision."
+            )
+            raise ExperimentAnalysisError(msg)
+        values.append(converted)
+    return values
+
+
+def extract_cap_series_for_analysis(
+    path: str | Path,
+    *,
+    y_selector: int | str,
+    x_selector: int | str | None = None,
+    y2_selector: int | str | None = None,
+    run_id: str | None = None,
+) -> tuple[
+    list[float] | None,
+    list[float],
+    list[float] | None,
+    CapDatasetProvenance | None,
+    CapDatasetProvenance,
+    CapDatasetProvenance | None,
+]:
+    """Load finite float arrays and provenances directly from a saved .cap archive."""
+    file_path = Path(path).resolve()
+    parsed = read_cap_file(file_path)
+    y_idx, y_ds = resolve_cap_dataset(parsed.datasets, y_selector, run_id=run_id)
+    y_vals = _finite_numeric_values(y_ds, index=y_idx)
+    y_prov = _provenance(
+        file_path=file_path,
+        file_name=parsed.file_name,
+        index=y_idx,
+        dataset=y_ds,
+    )
+
+    x_vals: list[float] | None = None
+    x_prov: CapDatasetProvenance | None = None
+    if x_selector is not None:
+        if isinstance(x_selector, str) and x_selector.strip().casefold() in {
+            "@independent",
+            "independent_coordinate",
+            "sample_index",
+        }:
+            kind = x_selector.strip().casefold()
+            x_vals = _independent_float_values(y_ds, kind=kind)
+            if len(x_vals) != len(y_vals):
+                msg = "Selected independent axis and y dataset have mismatched lengths."
+                raise ExperimentAnalysisError(msg)
+        else:
+            x_idx, x_ds = resolve_cap_dataset(
+                parsed.datasets, x_selector, run_id=run_id,
+            )
+            if x_idx == y_idx:
+                msg = "Select distinct datasets for x and y."
+                raise ExperimentAnalysisError(msg)
+            x_vals = _finite_numeric_values(x_ds, index=x_idx)
+            if len(x_vals) != len(y_vals):
+                msg = "Selected x and y datasets contain different sample counts."
+                raise ExperimentAnalysisError(msg)
+            validate_paired_coordinates(x_ds, y_ds, x_index=x_idx, y_index=y_idx)
+            x_prov = _provenance(
+                file_path=file_path,
+                file_name=parsed.file_name,
+                index=x_idx,
+                dataset=x_ds,
+            )
+
+    y2_vals: list[float] | None = None
+    y2_prov: CapDatasetProvenance | None = None
+    if y2_selector is not None:
+        y2_idx, y2_ds = resolve_cap_dataset(
+            parsed.datasets, y2_selector, run_id=run_id,
+        )
+        if y2_idx == y_idx:
+            msg = "Select distinct datasets for y and y2."
+            raise ExperimentAnalysisError(msg)
+        y2_vals = _finite_numeric_values(y2_ds, index=y2_idx)
+        if len(y2_vals) != len(y_vals):
+            msg = "Selected y and y2 datasets contain different sample counts."
+            raise ExperimentAnalysisError(msg)
+        validate_paired_coordinates(y_ds, y2_ds, x_index=y_idx, y_index=y2_idx)
+        y2_prov = _provenance(
+            file_path=file_path,
+            file_name=parsed.file_name,
+            index=y2_idx,
+            dataset=y2_ds,
+        )
+
+    return x_vals, y_vals, y2_vals, x_prov, y_prov, y2_prov
+
+
+def compare_cap_selectors(
+    path: str | Path,
+    selectors: list[int | str],
+    *,
+    run_id: str | None = None,
+) -> CapRunComparisonResult:
+    """Compare .cap datasets identified by index, dataset_id, or name."""
+    file_path = Path(path).resolve()
+    parsed = read_cap_file(file_path)
+    resolved = [
+        resolve_cap_dataset(parsed.datasets, sel, run_id=run_id)
+        for sel in selectors
+    ]
+    selections = [CapDatasetSelection(index=idx) for idx, _ in resolved]
+    return compare_cap_datasets(
+        file_path,
+        CapRunComparisonRequest(datasets=selections),
     )

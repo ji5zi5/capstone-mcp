@@ -53,7 +53,7 @@ async def exercise_protocol(*, process_id: int | None = None) -> None:
             assert initialized.serverInfo.version == __version__
             assert initialized.instructions == INSTRUCTIONS
             tools = await session.list_tools()
-            assert len(tools.tools) <= 22
+            assert len(tools.tools) <= 23
             expected_core = {
                 "capstone_attach",
                 "capstone_windows",

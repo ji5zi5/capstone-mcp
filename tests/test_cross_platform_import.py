@@ -62,6 +62,17 @@ async def check():
         "capstone_linear_fit",
         {"samples": {"x": [0.0, 1.0, 2.0], "y": [1.0, 3.0, 5.0]}},
     )
+    _, fft_out = await MCP.call_tool(
+        "capstone_analyze_data",
+        {
+            "request": {
+                "action": "fft",
+                "x": [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75],
+                "y": [0.0, 1.0, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0],
+                "window": "rectangular",
+            },
+        },
+    )
     err_msg = ""
     try:
         Capstone().attach()
@@ -72,6 +83,7 @@ async def check():
         "resources": len(resources),
         "has_guide": bool(guide_out),
         "slope": fit_out["slope"],
+        "fft_peak": fft_out["details"]["peaks"][0]["frequency_hz"],
         "attach_err": err_msg,
     }
 
@@ -88,8 +100,9 @@ def test_server_imports_and_serves_offline_tools_without_windows_modules() -> No
     )
     assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
     data = json.loads(proc.stdout.strip().splitlines()[-1])
-    assert data["tools"] == 22
+    assert data["tools"] == 23
     assert data["resources"] >= 1
     assert data["has_guide"] is True
     assert data["slope"] == 2.0
+    assert data["fft_peak"] == 1.0
     assert "requires Windows" in data["attach_err"]
