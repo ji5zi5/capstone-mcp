@@ -428,3 +428,89 @@ def test_calibrate_sensor_two_point_success() -> None:
     assert res.standard_2 == 9.8
     assert res.verified is False
     assert std_node.iface_value.SetValue.call_count == 2
+
+
+def test_calibrate_sensor_verifies_on_wizard_completion_or_close() -> None:
+    app = Capstone()
+    mock_win = _create_mock_window()
+    toggle_btn = Control(
+        ref="ref:cal_toggle", parent=None, name="Calibration", control_type="CheckBox",
+        automation_id="Palette.ObjNameCalibration", enabled=True, visible=True,
+        bounds=Bounds(left=10, top=50, right=50, bottom=90),
+    )
+    meas_item = Control(
+        ref="ref:meas", parent=None, name="Force Sensor", control_type="RadioButton",
+        automation_id="Cal.MeasSelector", enabled=True, visible=True,
+        bounds=Bounds(left=100, top=100, right=200, bottom=130),
+    )
+    next_btn = Control(
+        ref="ref:next", parent=None, name="Next", control_type="Button",
+        automation_id="Cal.Next", enabled=True, visible=True,
+        bounds=Bounds(left=300, top=400, right=360, bottom=430),
+    )
+    std_edit = Control(
+        ref="ref:std_edit", parent=None, name="Standard Value", control_type="Edit",
+        automation_id="Cal.StdValue", enabled=True, visible=True,
+        bounds=Bounds(left=100, top=150, right=200, bottom=180),
+    )
+    set_btn = Control(
+        ref="ref:set_btn", parent=None, name="Set", control_type="Button",
+        automation_id="Cal.Set", enabled=True, visible=True,
+        bounds=Bounds(left=210, top=150, right=260, bottom=180),
+    )
+    finish_btn = Control(
+        ref="ref:finish", parent=None, name="Finish", control_type="Button",
+        automation_id="Cal.Finish", enabled=True, visible=True,
+        bounds=Bounds(left=300, top=400, right=360, bottom=430),
+    )
+    status_lbl = Control(
+        ref="ref:status", parent=None, name="Calibration complete",
+        control_type="Text", automation_id="Cal.Status", enabled=True, visible=True,
+        bounds=Bounds(left=100, top=450, right=300, bottom=475),
+    )
+
+    step = 0
+    finished = False
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 1
+
+    def mock_snapshot(*_args: object, **_kwargs: object) -> Snapshot:
+        controls = [toggle_btn]
+        if finished:
+            controls.append(status_lbl)
+        elif step == 0:
+            controls.extend([meas_item, next_btn])
+        elif step == 1:
+            controls.extend([std_edit, set_btn, next_btn])
+        else:
+            controls.append(finish_btn)
+        return Snapshot(window=mock_win, controls=controls, truncated=False)
+
+    def _click(_handle: int, ref: str, *, allow_foreground: bool) -> None:
+        del allow_foreground
+        nonlocal step, finished
+        if ref == "ref:next":
+            step += 1
+        elif ref == "ref:finish":
+            finished = True
+
+    app.snapshot = mock_snapshot
+    app.click = MagicMock(side_effect=_click)
+    app.control = MagicMock(
+        side_effect=lambda ref: toggle_node if ref == "ref:cal_toggle" else MagicMock(),
+    )
+
+    inst_res = manage_instrument(
+        app,
+        InstrumentRequest(
+            action=InstrumentAction.CALIBRATE_SENSOR,
+            calibrate_sensor=CalibrateSensorRequest(
+                sensor_name="Force Sensor",
+                calibration_type="one_point",
+                standard_1=5.0,
+            ),
+        ),
+    )
+    assert isinstance(inst_res.calibrate_sensor, CalibrateSensorResult)
+    assert inst_res.calibrate_sensor.verified is True
+    assert "completed and verified" in inst_res.calibrate_sensor.detail

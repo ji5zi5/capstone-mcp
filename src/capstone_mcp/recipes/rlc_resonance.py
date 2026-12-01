@@ -5,7 +5,12 @@ import math
 from typing import Any, Final
 
 from capstone_mcp.desktop import Capstone
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 DEFAULT_RESISTANCE_OHM: Final[float] = 10.0
 DEFAULT_INDUCTANCE_H: Final[float] = 0.0082  # 8.2 mH
@@ -48,13 +53,14 @@ class RLCResonanceRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message="Automatic hardware setup is not implemented. Configure the "
-            "experiment manually and provide recorded data for analysis.",
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
+                "Automatic hardware setup is not implemented. Configure the "
+                "experiment manually and provide recorded data for analysis."
+            ),
         )
 
     def acquire(
@@ -63,7 +69,6 @@ class RLCResonanceRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Execute frequency sweep and capture peak voltages across RLC circuit."""
-        del app
         params = parameters or {}
         r_val = float(params.get("resistance_ohm", DEFAULT_RESISTANCE_OHM))
         l_val = float(params.get("inductance_h", DEFAULT_INDUCTANCE_H))
@@ -74,6 +79,17 @@ class RLCResonanceRecipe(ExperimentRecipe):
             freqs = [float(f) for f in params["frequencies_hz"]]
             volts = [float(v) for v in params["voltages_v"]]
         else:
+            sourced = acquire_paired_from_source(
+                params,
+                app,
+                axis_hints=(
+                    ("frequency", "freq", "진동수", "주파수"),
+                    ("resistor voltage", "voltage", "current", "전압", "전류"),
+                ),
+                target_keys=("frequencies_hz", "voltages_v"),
+            )
+            if sourced is not None:
+                return sourced
             return RecipePhaseResult(
                 phase="acquire",
                 status="failed",

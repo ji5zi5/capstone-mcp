@@ -7,7 +7,12 @@ import math
 from typing import TYPE_CHECKING, Any, Final
 
 from capstone_mcp.numerics import compute_integral
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 if TYPE_CHECKING:
     from capstone_mcp.desktop import Capstone
@@ -129,12 +134,11 @@ class MomentumConservationRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message=(
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
                 "Automatic hardware setup is not implemented. Perform collision "
                 "trials manually and supply recorded masses/velocities or force data."
             ),
@@ -146,7 +150,6 @@ class MomentumConservationRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Validate caller-supplied collision velocities or force-time samples."""
-        del app
         params = parameters or {}
         if all(k in params for k in COLLISION_KEYS):
             return RecipePhaseResult(
@@ -170,6 +173,17 @@ class MomentumConservationRecipe(ExperimentRecipe):
                 message=f"Accepted {len(times)} force-time samples for impulse.",
                 details={"data": {"times_s": times, "forces_n": forces}},
             )
+        sourced = acquire_paired_from_source(
+            params,
+            app,
+            axis_hints=(
+                ("time", "independent_coordinate", "시간"),
+                ("force", "힘"),
+            ),
+            target_keys=("times_s", "forces_n"),
+        )
+        if sourced is not None:
+            return sourced
         return RecipePhaseResult(
             phase="acquire",
             status="failed",

@@ -11,7 +11,12 @@ from capstone_mcp.numerics.regression import (
     fit_weighted_linear_series,
     strictly_monotonic,
 )
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 DEFAULT_SAMPLING_RATE_HZ: Final[float] = 1000.0  # 1000 Hz high-speed sampling
 GAMMA_AIR_THEORY: Final[float] = 1.400  # Theoretical diatomic gas gamma (7/5)
@@ -334,13 +339,14 @@ class AdiabaticGasRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message="Automatic hardware setup is not implemented. Configure the "
-            "experiment manually and provide recorded data for analysis.",
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
+                "Automatic hardware setup is not implemented. Configure the "
+                "experiment manually and provide recorded data for analysis."
+            ),
         )
 
     def acquire(
@@ -349,13 +355,23 @@ class AdiabaticGasRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Acquire 1000Hz pressure and volume datasets during thermodynamic cycle."""
-        del app
         params = parameters or {}
 
         if "pressure_kpa" in params and "volume_cm3" in params:
             p_data = [float(p) for p in params["pressure_kpa"]]
             v_data = [float(v) for v in params["volume_cm3"]]
         else:
+            sourced = acquire_paired_from_source(
+                params,
+                app,
+                axis_hints=(
+                    ("volume", "부피"),
+                    ("pressure", "압력"),
+                ),
+                target_keys=("volume_cm3", "pressure_kpa"),
+            )
+            if sourced is not None:
+                return sourced
             return RecipePhaseResult(
                 phase="acquire",
                 status="failed",

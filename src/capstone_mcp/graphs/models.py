@@ -9,7 +9,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Final, Literal, Self
 
-from pydantic import ConfigDict, Field, computed_field, model_validator
+from pydantic import ConfigDict, Field, FiniteFloat, computed_field, model_validator
 
 from capstone_mcp.models import Bounds, Model, Point
 
@@ -192,12 +192,26 @@ class GraphSeries(Model):
     fits: list[NativeFit]
 
 
+class GraphAxisScale(Model):
+    """Observed axis scale bounds and bindings from native graph XML."""
+
+    axis_role: Literal["x", "y"]
+    min_value: float
+    max_value: float
+    locked: bool = False
+    unit_range: float | None = None
+    major_division_size: float | None = None
+    minor_division_count: int | None = None
+    bindings: list[GraphInput] = Field(default_factory=list)
+
+
 class GraphState(Model):
-    """Fit selection state and every renderer-owned series."""
+    """Fit selection state, axis scales, and every renderer-owned series."""
 
     fit_enabled: bool
     selected_types: list[int]
     series: list[GraphSeries]
+    axes: list[GraphAxisScale] = Field(default_factory=list)
 
     @computed_field
     @property
@@ -443,6 +457,8 @@ class CreateGraphResult(Model):
 
     detail: str
     verified: bool = True
+    graph_name: str | None = None
+    target_ref: str | None = None
 
 
 class ReadGraphRequest(Model):
@@ -477,24 +493,59 @@ class ReadGraphResult(Model):
 
 
 class FitGraphRequest(Model):
-    """Specification of target graph and scaling mode (Scale to Fit)."""
+    """Specification of target graph, scaling mode, or manual axis bounds."""
 
     handle: int = 0
     frame_id: str | None = Field(default=None, min_length=1)
     mode: str = "scale_to_fit"
     graph_name: str | None = None
     offset: Point | None = None
+    toolbar_label: str | None = Field(default=None, min_length=1, pattern=r"\S")
+    auto_locate: bool = False
+    x_min: FiniteFloat | None = None
+    x_max: FiniteFloat | None = None
+    y_min: FiniteFloat | None = None
+    y_max: FiniteFloat | None = None
+    verify_axes: bool = False
+    display_menu_label: str | None = Field(default=None, min_length=1, pattern=r"\S")
+    copy_display_label: str | None = Field(default=None, min_length=1, pattern=r"\S")
     allow_foreground: bool = True
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> Self:
+        if (self.x_min is None) != (self.x_max is None):
+            msg = "Provide both x_min and x_max for horizontal axis bounds."
+            raise ValueError(msg)
+        if (
+            self.x_min is not None
+            and self.x_max is not None
+            and self.x_min >= self.x_max
+        ):
+            msg = "x_min must be strictly less than x_max."
+            raise ValueError(msg)
+        if (self.y_min is None) != (self.y_max is None):
+            msg = "Provide both y_min and y_max for vertical axis bounds."
+            raise ValueError(msg)
+        if (
+            self.y_min is not None
+            and self.y_max is not None
+            and self.y_min >= self.y_max
+        ):
+            msg = "y_min must be strictly less than y_max."
+            raise ValueError(msg)
+        return self
 
 
 class FitGraphResult(Model):
-    """Outcome of graph scale-to-fit operation."""
+    """Outcome of graph scale-to-fit or manual axis bounds operation."""
 
     mode: str
     target_ref: str
     clicked_point: tuple[int, int]
     verified: bool = True
     detail: str
+    requested_bounds: dict[str, float] | None = None
+    axes: list[GraphAxisScale] = Field(default_factory=list)
 
 
 class SelectMeasurementRequest(Model):

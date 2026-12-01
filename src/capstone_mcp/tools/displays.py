@@ -99,7 +99,8 @@ def register_display_tools(
           Set request.read.graph_index (zero-based workbook order) for multiple graphs.
         - observe: Capture a fresh screenshot and one-use frame_id
           (request.observe, requires allow_foreground=true)
-        - fit: Scale graph axes using an observed offset and frame_id (request.fit)
+        - fit: Scale graph axes via toolbar_label/auto_locate/offset or manual bounds
+          (x_min/x_max/y_min/y_max) with optional verify_axes readback (request.fit)
         - select_measurement: Select axis measurement via popup menu path
           (request.select_measurement, requires a fresh frame_id)
         - toolbox_delta: Measure coordinates difference with delta crosshair

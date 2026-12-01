@@ -7,7 +7,12 @@ import math
 from typing import TYPE_CHECKING, Any, Final
 
 from capstone_mcp.numerics import fit_exponential_decay
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 if TYPE_CHECKING:
     from capstone_mcp.desktop import Capstone
@@ -30,12 +35,11 @@ class RCCircuitRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message=(
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
                 "Automatic hardware setup is not implemented. Configure the RC "
                 "circuit manually and provide recorded voltage/time data."
             ),
@@ -47,12 +51,22 @@ class RCCircuitRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Validate caller-supplied RC transient time and voltage samples."""
-        del app
         params = parameters or {}
         if "times_s" in params and "voltages_v" in params:
             times = [float(t) for t in params["times_s"]]
             voltages = [float(v) for v in params["voltages_v"]]
         else:
+            sourced = acquire_paired_from_source(
+                params,
+                app,
+                axis_hints=(
+                    ("time", "independent_coordinate", "시간"),
+                    ("voltage", "전압"),
+                ),
+                target_keys=("times_s", "voltages_v"),
+            )
+            if sourced is not None:
+                return sourced
             return RecipePhaseResult(
                 phase="acquire",
                 status="failed",

@@ -64,28 +64,85 @@ class LiveMeasurementAdapter:
             for euid, name, units in _measurements(self._inventory())
         ]
 
+    def _resolve_measurement(
+        self,
+        inventory: NativeInventory,
+        selector: str,
+    ) -> tuple[str, str]:
+        target = _normalized(selector)
+        matches = [
+            (euid, units)
+            for euid, name, units in _measurements(inventory)
+            if target and target in {_normalized(name), _normalized(euid)}
+        ]
+        if len(matches) != 1:
+            msg = f"Expected one live measurement matching '{selector}'; use its EUID."
+            raise ValueError(msg)
+        return matches[0]
+
+    def _paired_channel_series(
+        self,
+        inventory: NativeInventory,
+        x_name: str,
+        y_name: str,
+    ) -> ExperimentSeries:
+        x_euid, x_units = self._resolve_measurement(inventory, x_name)
+        y_euid, y_units = self._resolve_measurement(inventory, y_name)
+        x_snap = self.session.telemetry.get_snapshot(x_euid)
+        y_snap = self.session.telemetry.get_snapshot(y_euid)
+        if (
+            len(x_snap.samples) < MIN_SERIES_SAMPLES
+            or len(y_snap.samples) < MIN_SERIES_SAMPLES
+        ):
+            msg = "Collect at least two samples in the same Capstone session first."
+            raise ValueError(msg)
+        if x_snap.clock is None or y_snap.clock is None:
+            msg = "Telemetry history has no timestamp provenance."
+            raise ValueError(msg)
+        x_times = [ts for ts, _ in x_snap.samples]
+        y_times = [ts for ts, _ in y_snap.samples]
+        if x_snap.clock.clock_id != y_snap.clock.clock_id or x_times != y_times:
+            msg = "Use recorded data for paired measurements or a specific run."
+            raise ValueError(msg)
+        return ExperimentSeries(
+            x=DataSeries(
+                name=x_name,
+                units=x_units,
+                values=[val for _, val in x_snap.samples],
+            ),
+            y=DataSeries(
+                name=y_name,
+                units=y_units,
+                values=[val for _, val in y_snap.samples],
+            ),
+            run_id=None,
+            metadata={
+                "source": "live_telemetry",
+                "uri": "live://measurements",
+                "x_basis": "matched_channel_timestamps",
+                "clock_id": x_snap.clock.clock_id,
+                "x_euid": x_euid,
+                "y_euid": y_euid,
+            },
+        )
+
     def get_series(
         self,
         x_name: str,
         y_name: str,
         run_id: str | None = None,
     ) -> ExperimentSeries:
-        """Read one measurement against host elapsed time or sample index."""
+        """Read one measurement against time/index or a synchronously sampled pair."""
         axis = _normalized(x_name)
         by_time = axis in {"time", "t", "시간"}
-        if run_id is not None or not (by_time or axis in {"index", "sample", "인덱스"}):
+        by_index = axis in {"index", "sample", "인덱스"}
+        if run_id is not None:
             msg = "Use recorded data for paired measurements or a specific run."
             raise ValueError(msg)
-        target = _normalized(y_name)
-        matches = [
-            (euid, units)
-            for euid, name, units in _measurements(self._inventory())
-            if target in {_normalized(name), _normalized(euid)}
-        ]
-        if len(matches) != 1:
-            msg = f"Expected one live measurement matching '{y_name}'; use its EUID."
-            raise ValueError(msg)
-        y_euid, y_units = matches[0]
+        inventory = self._inventory()
+        if not (by_time or by_index):
+            return self._paired_channel_series(inventory, x_name, y_name)
+        y_euid, y_units = self._resolve_measurement(inventory, y_name)
         snapshot = self.session.telemetry.get_snapshot(y_euid)
         samples = snapshot.samples
         if len(samples) < MIN_SERIES_SAMPLES:

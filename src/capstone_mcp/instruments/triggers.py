@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING
+import re
+from typing import TYPE_CHECKING, Final
 
 from capstone_mcp.acquisition import observe_recording
 from capstone_mcp.desktop import AutomationError, Capstone
 from capstone_mcp.displays import click_control
-from capstone_mcp.instruments._controls import select_observed_option
+from capstone_mcp.instruments._controls import select_observed_option, selected_text
 from capstone_mcp.instruments.models import (
     KEEP_SAMPLE_SUFFIX,
     RECORDING_CONDITIONS_NAME,
@@ -26,11 +27,28 @@ from capstone_mcp.instruments.models import (
 )
 
 if TYPE_CHECKING:
-    from capstone_mcp.models import Control
+    from capstone_mcp.models import Control, Snapshot
+
+_FLOAT_RE = re.compile(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
+_FLOAT_TOL: Final = 1e-6
+_OPTIONS_BUTTON_SUFFIX: Final = ".OptionsContainer.OptionsButton"
+_SAMPLING_MODE_ALIASES: Final[dict[SamplingMode, tuple[str, ...]]] = {
+    "continuous": ("continuous", "continuous mode"),
+    "keep_sample": ("keep sample", "keep mode", "keep"),
+    "fast_monitor": ("fast monitor", "fast monitor mode", "monitor"),
+}
 
 # ---------------------------------------------------------------------------
 # 1. Internal Helpers
 # ---------------------------------------------------------------------------
+
+
+def _as_strict_int(val: object) -> int | None:
+    if isinstance(val, bool):
+        return 1 if val else 0
+    if type(val) is int:
+        return val
+    return None
 
 
 def _find_recording_conditions_toggle(controls: list[Control]) -> Control:
@@ -38,10 +56,10 @@ def _find_recording_conditions_toggle(controls: list[Control]) -> Control:
     for ctrl in controls:
         if not ctrl.visible:
             continue
-        cname = ctrl.name.strip()
+        cname = " ".join(ctrl.name.split())
         aid = ctrl.automation_id
         if ctrl.control_type in ("CheckBox", "Button") and (
-            aid.endswith(RECORDING_CONDITIONS_SUFFIX)
+            aid.endswith((RECORDING_CONDITIONS_SUFFIX, _OPTIONS_BUTTON_SUFFIX))
             or cname == RECORDING_CONDITIONS_NAME
             or RECORDING_CONDITIONS_NAME.lower() in cname.lower()
         ):
@@ -56,12 +74,16 @@ def _is_panel_open(app: Capstone, toggle_ctrl: Control) -> bool:
     with contextlib.suppress(AttributeError, RuntimeError):
         if hasattr(node, "iface_toggle") and node.iface_toggle:
             toggle = node.iface_toggle
-            v = getattr(toggle, "ToggleState", None)
-            if isinstance(v, int) and v in (0, 1):
-                return bool(v == 1)
-            v_curr = getattr(toggle, "CurrentToggleState", None)
-            if isinstance(v_curr, int) and v_curr in (0, 1):
-                return bool(v_curr == 1)
+            for attr in ("ToggleState", "CurrentToggleState"):
+                parsed = _as_strict_int(getattr(toggle, attr, None))
+                if parsed in (0, 1):
+                    return parsed == 1
+        exp = getattr(node, "iface_expand_collapse", None)
+        if exp is not None:
+            for attr in ("ExpandCollapseState", "CurrentExpandCollapseState"):
+                parsed = _as_strict_int(getattr(exp, attr, None))
+                if parsed in (0, 1, 2, 3):
+                    return parsed in (1, 2)
     msg = "Instrument drawer state is unobservable; no toggle was sent."
     raise AutomationError(msg)
 
@@ -138,9 +160,84 @@ def _apply_condition(
         _set_input_text(app, handle, ctrl, str(value))
 
 
-# ---------------------------------------------------------------------------
-# 2. Public Operations
-# ---------------------------------------------------------------------------
+def _read_value_text(app: Capstone, ctrl: Control) -> str | None:
+    node = app.control(ctrl.ref)
+    with contextlib.suppress(AttributeError, RuntimeError):
+        val_iface = getattr(node, "iface_value", None)
+        if val_iface is not None:
+            for attr in ("Value", "CurrentValue"):
+                val = getattr(val_iface, attr, None)
+                if isinstance(val, str):
+                    return val.strip()
+    return None
+
+
+def _is_selected_strict(app: Capstone, ctrl: Control) -> bool:
+    node = app.control(ctrl.ref)
+    with contextlib.suppress(AttributeError, RuntimeError):
+        sel = getattr(node, "iface_selection_item", None)
+        if sel is not None:
+            for attr in ("IsSelected", "CurrentIsSelected"):
+                if _as_strict_int(getattr(sel, attr, None)) == 1:
+                    return True
+        tog = getattr(node, "iface_toggle", None)
+        if tog is not None:
+            for attr in ("ToggleState", "CurrentToggleState"):
+                if _as_strict_int(getattr(tog, attr, None)) == 1:
+                    return True
+    return False
+
+
+def _control_matches_condition_value(
+    app: Capstone,
+    ctrl: Control | None,
+    expected: str | float,
+) -> bool:
+    if ctrl is None:
+        return False
+    if ctrl.control_type == "ComboBox":
+        with contextlib.suppress(AutomationError):
+            norm_obs = selected_text(app, ctrl).replace("_", " ").strip().casefold()
+            norm_exp = str(expected).replace("_", " ").strip().casefold()
+            return norm_obs == norm_exp
+        return False
+    if ctrl.control_type in ("RadioButton", "MenuItem", "CheckBox"):
+        return _is_selected_strict(app, ctrl)
+    raw = _read_value_text(app, ctrl)
+    if raw is None:
+        return False
+    matched = raw.strip().casefold() == str(expected).strip().casefold()
+    if isinstance(expected, float):
+        with contextlib.suppress(ValueError):
+            matched = abs(float(raw) - expected) <= _FLOAT_TOL
+    return matched
+
+
+def _verify_recording_conditions(
+    app: Capstone,
+    post: Snapshot,
+    request: SetRecordingConditionRequest,
+) -> bool:
+    if post.truncated:
+        return False
+    checks: list[tuple[str, ConditionSpec]] = []
+    if request.start_condition is not None:
+        checks.append(("start", request.start_condition))
+    if request.stop_condition is not None:
+        checks.append(("stop", request.stop_condition))
+    for prefix, cond in checks:
+        type_ctrl, op_ctrl, thr_ctrl = _find_condition_controls(post.controls, prefix)
+        if not _control_matches_condition_value(app, type_ctrl, cond.condition_type):
+            return False
+        if cond.operator is not None and not _control_matches_condition_value(
+            app, op_ctrl, cond.operator,
+        ):
+            return False
+        if cond.threshold is not None and not _control_matches_condition_value(
+            app, thr_ctrl, cond.threshold,
+        ):
+            return False
+    return bool(checks)
 
 
 def set_recording_condition(
@@ -191,13 +288,20 @@ def set_recording_condition(
                 snapshot.controls,
             )
 
+        post_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+        verified = _verify_recording_conditions(app, post_snap, request)
         detail = (
-            "Recording-condition inputs delivered; native acceptance is unverified."
+            "Recording conditions applied and verified."
+            if verified
+            else (
+                "Recording-condition inputs delivered; "
+                "native acceptance is unverified."
+            )
         )
         return SetRecordingConditionResult(
             start_condition=request.start_condition,
             stop_condition=request.stop_condition,
-            verified=False,
+            verified=verified,
             detail=detail,
         )
     finally:
@@ -207,29 +311,90 @@ def set_recording_condition(
             click_control(app, request.handle, current_toggle, allow_foreground=True)
 
 
+def _matches_sampling_mode_label(text: str, mode: SamplingMode) -> bool:
+    clean = " ".join(text.replace("_", " ").split()).casefold()
+    if not clean:
+        return False
+    aliases = _SAMPLING_MODE_ALIASES.get(mode, ())
+    return clean in aliases or any(alias in clean for alias in aliases)
+
+
+def _infer_sampling_mode(app: Capstone, ctrl: Control) -> SamplingMode | None:
+    if ctrl.control_type == "ComboBox":
+        with contextlib.suppress(AutomationError):
+            label = selected_text(app, ctrl)
+            for candidate in ("continuous", "keep_sample", "fast_monitor"):
+                if _matches_sampling_mode_label(label, candidate):
+                    return candidate
+        return None
+    if ctrl.automation_id.endswith(".SamplingModesButton"):
+        for candidate in ("continuous", "keep_sample", "fast_monitor"):
+            if _matches_sampling_mode_label(ctrl.name, candidate):
+                return candidate
+    return None
+
+
 def _find_sampling_mode_control(controls: list[Control], mode: SamplingMode) -> Control:
-    """Find sampling mode selector combobox or specific mode radio/button."""
-    m_lower = mode.lower()
+    """Find sampling mode selector combobox, popup button, or mode radio/button."""
+    selector_suffixes = (SAMPLING_MODE_SUFFIX, ".ModeComboBox", ".SamplingModesButton")
     for ctrl in controls:
         if not ctrl.visible:
             continue
-        cname = ctrl.name.strip().lower()
-        aid = ctrl.automation_id
-        if (
-            aid.endswith((SAMPLING_MODE_SUFFIX, ".ModeComboBox"))
-            or "sampling mode" in cname
-        ):
+        cname = " ".join(ctrl.name.split()).casefold()
+        if ctrl.automation_id.endswith(selector_suffixes) or "sampling mode" in cname:
             return ctrl
-        if ctrl.control_type in ("RadioButton", "Button") and (
-            cname == m_lower
-            or (mode == "keep_sample" and "keep" in cname)
-            or (mode == "continuous" and "continuous" in cname)
-            or (mode == "fast_monitor" and "monitor" in cname)
+        if (
+            ctrl.control_type in ("RadioButton", "Button")
+            and _matches_sampling_mode_label(cname, mode)
         ):
             return ctrl
 
     msg = f"Sampling mode control for '{mode}' not found in active window."
     raise AutomationError(msg)
+
+
+def _select_sampling_popup_item(
+    app: Capstone,
+    handle: int,
+    mode: SamplingMode,
+) -> bool:
+    item_types = ("MenuItem", "Button", "ListItem", "RadioButton")
+    snapshots = [app.snapshot(handle, depth=16, limit=10_000)]
+    for win in app.windows():
+        if win.handle == handle:
+            continue
+        with contextlib.suppress(AutomationError):
+            snapshots.append(app.snapshot(win.handle, depth=10, limit=1000))
+    for snap in snapshots:
+        for ctrl in snap.controls:
+            if (
+                ctrl.visible
+                and ctrl.enabled
+                and ctrl.control_type in item_types
+                and _matches_sampling_mode_label(ctrl.name, mode)
+                and not ctrl.automation_id.endswith(".SamplingModesButton")
+            ):
+                click_control(app, snap.window.handle, ctrl, allow_foreground=True)
+                return True
+    return False
+
+
+def _verify_sampling_mode_applied(
+    app: Capstone,
+    post: Snapshot,
+    mode: SamplingMode,
+) -> bool:
+    if post.truncated:
+        return False
+    with contextlib.suppress(AutomationError):
+        post_ctrl = _find_sampling_mode_control(post.controls, mode)
+        if (
+            post_ctrl.control_type == "ComboBox"
+            or post_ctrl.automation_id.endswith(".SamplingModesButton")
+        ):
+            return _infer_sampling_mode(app, post_ctrl) == mode
+        return _is_selected_strict(app, post_ctrl)
+    return False
 
 
 def set_sampling_mode(
@@ -243,20 +408,49 @@ def set_sampling_mode(
 
     snapshot = app.snapshot(request.handle, depth=16, limit=10_000)
     mode_ctrl = _find_sampling_mode_control(snapshot.controls, request.mode)
+    previous_mode = _infer_sampling_mode(app, mode_ctrl)
+
+    if (
+        mode_ctrl.automation_id.endswith(".SamplingModesButton")
+        and previous_mode == request.mode
+    ):
+        return SetSamplingModeResult(
+            mode=request.mode,
+            previous_mode=previous_mode,
+            verified=True,
+            detail=f"Sampling mode '{request.mode}' is already active and verified.",
+        )
 
     node = app.control(mode_ctrl.ref)
     if mode_ctrl.control_type == "ComboBox":
         _set_input_text(app, request.handle, mode_ctrl, request.mode)
+    elif mode_ctrl.automation_id.endswith(".SamplingModesButton"):
+        click_control(app, request.handle, mode_ctrl, allow_foreground=True)
+        if not _select_sampling_popup_item(app, request.handle, request.mode):
+            if hasattr(app, "keys"):
+                _ = app.keys(request.handle, "{ESC}", allow_foreground=True)
+            msg = (
+                f"Sampling mode option '{request.mode}' was not observed in "
+                "SamplingModesButton popup."
+            )
+            raise AutomationError(msg)
     elif hasattr(node, "iface_selection_item") and node.iface_selection_item:
         with contextlib.suppress(AttributeError, RuntimeError):
             node.iface_selection_item.Select()
     else:
         click_control(app, request.handle, mode_ctrl, allow_foreground=True)
 
-    detail = f"Sampling mode '{request.mode}' requested; acceptance is unverified."
+    post = app.snapshot(request.handle, depth=16, limit=10_000)
+    verified = _verify_sampling_mode_applied(app, post, request.mode)
+    detail = (
+        f"Sampling mode '{request.mode}' applied and verified."
+        if verified
+        else f"Sampling mode '{request.mode}' requested; acceptance is unverified."
+    )
     return SetSamplingModeResult(
         mode=request.mode,
-        verified=False,
+        previous_mode=previous_mode,
+        verified=verified,
         detail=detail,
     )
 
@@ -298,6 +492,46 @@ def _find_manual_value_input(
     return edits[0] if edits else None
 
 
+def _did_sample_retain(
+    before: Snapshot,
+    after: Snapshot,
+    requested_value: float | None,
+) -> bool:
+    if after.truncated:
+        return False
+    before_items = [
+        c.name.strip() for c in before.controls
+        if c.visible and c.control_type in ("DataItem", "Text") and c.name.strip()
+    ]
+    after_items = [
+        c.name.strip() for c in after.controls
+        if c.visible and c.control_type in ("DataItem", "Text") and c.name.strip()
+    ]
+    if requested_value is not None:
+        new_items = [item for item in after_items if item not in before_items]
+        for text in new_items:
+            for match in _FLOAT_RE.findall(text):
+                with contextlib.suppress(ValueError):
+                    if abs(float(match) - requested_value) <= _FLOAT_TOL:
+                        return True
+    before_keep = {
+        c.name.strip() for c in before.controls
+        if c.visible and ("sample" in c.name.lower() or "kept" in c.name.lower())
+    }
+    for ctrl in after.controls:
+        if not ctrl.visible:
+            continue
+        name = ctrl.name.strip()
+        if (
+            name
+            and name not in before_keep
+            and ("kept" in name.lower() or "sample" in name.lower())
+            and any(ch.isdigit() for ch in name)
+        ):
+            return True
+    return False
+
+
 def keep_sample(
     app: Capstone,
     request: KeepSampleRequest,
@@ -330,16 +564,26 @@ def keep_sample(
             if hasattr(app, "keys"):
                 _ = app.keys(request.handle, "{ENTER}", allow_foreground=True)
 
-    detail = (
-        f"Keep Sample input delivered with value {request.value}; retention unverified."
-        if request.value is not None
-        else "Keep Sample input delivered; sample retention is unverified."
-    )
+    verify_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+    retained = _did_sample_retain(snapshot, verify_snap, request.value)
+    if retained:
+        detail = (
+            f"Keep Sample recorded and verified with value {request.value}."
+            if request.value is not None
+            else "Keep Sample recorded and verified."
+        )
+    else:
+        detail = (
+            f"Keep Sample input delivered with value {request.value}; "
+            "retention unverified."
+            if request.value is not None
+            else "Keep Sample input delivered; sample retention is unverified."
+        )
 
     return KeepSampleResult(
         recorded_value=request.value,
         variable_name=request.variable_name,
-        sample_retained=False,
-        verified=False,
+        sample_retained=retained,
+        verified=retained,
         detail=detail,
     )

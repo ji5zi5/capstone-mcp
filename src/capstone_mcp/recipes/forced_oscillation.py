@@ -5,7 +5,12 @@ import math
 from typing import Any, Final
 
 from capstone_mcp.desktop import Capstone
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 DEFAULT_CART_MASS_KG: Final[float] = 0.250  # Smart Cart mass
 DEFAULT_SPRING_CONSTANT_NM: Final[float] = 10.0  # Combined stiffness (N/m)
@@ -49,13 +54,14 @@ class ForcedOscillationRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message="Automatic hardware setup is not implemented. Configure the "
-            "experiment manually and provide recorded data for analysis.",
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
+                "Automatic hardware setup is not implemented. Configure the "
+                "experiment manually and provide recorded data for analysis."
+            ),
         )
 
     def acquire(
@@ -64,7 +70,6 @@ class ForcedOscillationRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Record steady-state cart oscillation amplitude across driver frequencies."""
-        del app
         params = parameters or {}
         m = float(params.get("cart_mass_kg", DEFAULT_CART_MASS_KG))
         k = float(params.get("spring_constant_nm", DEFAULT_SPRING_CONSTANT_NM))
@@ -77,6 +82,17 @@ class ForcedOscillationRecipe(ExperimentRecipe):
             freqs = [float(f) for f in params["frequencies_hz"]]
             amps = [float(a) for a in params["amplitudes_m"]]
         else:
+            sourced = acquire_paired_from_source(
+                params,
+                app,
+                axis_hints=(
+                    ("driver frequency", "frequency", "freq", "진동수"),
+                    ("amplitude", "position", "진폭", "위치"),
+                ),
+                target_keys=("driver_frequencies_hz", "amplitudes_m"),
+            )
+            if sourced is not None:
+                return sourced
             return RecipePhaseResult(
                 phase="acquire",
                 status="failed",

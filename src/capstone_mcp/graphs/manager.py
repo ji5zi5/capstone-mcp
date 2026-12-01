@@ -7,7 +7,7 @@ import logging
 from typing import TYPE_CHECKING, Final
 
 from capstone_mcp.desktop import AutomationError, Capstone
-from capstone_mcp.displays import click_control
+from capstone_mcp.displays import center_coords, click_control
 from capstone_mcp.graphs.inspection import (
     MENU_RELEASE_ATTEMPTS,
     close_menus,
@@ -30,6 +30,7 @@ from capstone_mcp.graphs.models import (
     FitGraphRequest,
     FitGraphResult,
     GraphAction,
+    GraphAxisScale,
     GraphDeltaRequest,
     GraphDeltaResult,
     GraphFitOutcome,
@@ -48,12 +49,14 @@ from capstone_mcp.graphs.models import (
     ToggleGraphStatisticsResult,
 )
 from capstone_mcp.graphs.toolbox import (
+    SCALE_TO_FIT_KEYWORDS,
     _find_graph_control,
+    find_toolbar_button,
     graph_delta,
     measure_graph_area,
     toggle_graph_statistics,
 )
-from capstone_mcp.models import Bounds, Point, Result, Snapshot
+from capstone_mcp.models import Bounds, Control, Point, Result, Snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -316,13 +319,145 @@ def _enable_fitting(
 # ---------------------------------------------------------------------------
 
 
+def _graph_containers(controls: list[Control]) -> list[Control]:
+    return [
+        c
+        for c in controls
+        if c.visible
+        and c.control_type in ("Custom", "Pane", "Group")
+        and ("graph" in c.name.casefold() or "graph" in c.automation_id.casefold())
+    ]
+
+
+def _graph_signature(control: Control) -> tuple[str, str, str]:
+    return (control.automation_id, control.name, control.control_type)
+
+
+def _requested_bounds_dict(request: FitGraphRequest) -> dict[str, float] | None:
+    entries = {
+        key: value
+        for key, value in (
+            ("x_min", request.x_min),
+            ("x_max", request.x_max),
+            ("y_min", request.y_min),
+            ("y_max", request.y_max),
+        )
+        if value is not None
+    }
+    return entries or None
+
+
+def _axis_matches_bounds(
+    axes: list[GraphAxisScale],
+    role: str,
+    low: float | None,
+    high: float | None,
+) -> bool:
+    if low is None or high is None:
+        return True
+    role_axes = [axis for axis in axes if axis.axis_role == role]
+    if not role_axes:
+        return False
+    scale = role_axes[0]
+    span = max(abs(high - low), 1.0)
+    tolerance = max(1e-4, span * 1e-3)
+    return (
+        abs(scale.min_value - low) <= tolerance
+        and abs(scale.max_value - high) <= tolerance
+    )
+
+
+def _verify_fit_axes(
+    app: Capstone,
+    request: FitGraphRequest,
+) -> tuple[bool, list[GraphAxisScale]]:
+    state = read_graph(
+        app,
+        request.handle,
+        allow_foreground=request.allow_foreground,
+        display_menu_label=request.display_menu_label,
+        copy_display_label=request.copy_display_label,
+    )
+    if not state.axes:
+        return False, []
+    if request.mode == "scale_to_fit":
+        return True, state.axes
+    x_ok = _axis_matches_bounds(state.axes, "x", request.x_min, request.x_max)
+    y_ok = _axis_matches_bounds(state.axes, "y", request.y_min, request.y_max)
+    return x_ok and y_ok, state.axes
+
+
+def _find_axis_bound_editor(
+    controls: list[Control],
+    graph_ctrl: Control,
+    axis_tokens: tuple[str, ...],
+    bound_tokens: tuple[str, ...],
+) -> Control | None:
+    gb = graph_ctrl.bounds
+    for ctrl in controls:
+        if not ctrl.visible or not ctrl.enabled or ctrl.control_type != "Edit":
+            continue
+        text = f"{ctrl.name} {ctrl.automation_id}".casefold()
+        inside_graph = (
+            ctrl.bounds.left >= gb.left
+            and ctrl.bounds.right <= gb.right
+            and ctrl.bounds.top >= gb.top
+            and ctrl.bounds.bottom <= gb.bottom
+        )
+        if not inside_graph and "axis" not in text and "scale" not in text:
+            continue
+        if any(a in text for a in axis_tokens) and any(b in text for b in bound_tokens):
+            return ctrl
+    return None
+
+
+def _apply_uia_manual_bounds(
+    app: Capstone,
+    handle: int,
+    snapshot: Snapshot,
+    target_ctrl: Control,
+    request: FitGraphRequest,
+) -> tuple[int, int]:
+    x_axes = ("x", "horizontal", "bottom", "horiz")
+    y_axes = ("y", "vertical", "left", "vert")
+    min_keys = ("min", "minimum", "start", "low")
+    max_keys = ("max", "maximum", "end", "high")
+    specs = [
+        (x_axes, min_keys, request.x_min, "x_min"),
+        (x_axes, max_keys, request.x_max, "x_max"),
+        (y_axes, min_keys, request.y_min, "y_min"),
+        (y_axes, max_keys, request.y_max, "y_max"),
+    ]
+    edits: list[tuple[Control, float, str]] = []
+    for axis_tokens, bound_tokens, value, label in specs:
+        if value is None:
+            continue
+        editor = _find_axis_bound_editor(
+            snapshot.controls, target_ctrl, axis_tokens, bound_tokens,
+        )
+        if editor is None:
+            msg = (
+                f"No writable UIA axis editor found for {label}; "
+                "open Axis Scale settings or provide an observed toolbar offset."
+            )
+            raise AutomationError(msg)
+        edits.append((editor, value, label))
+
+    last_point = center_coords(target_ctrl.bounds)
+    for editor, value, _label in edits:
+        _ = app.set_value(editor.ref, str(value))
+        last_point = center_coords(editor.bounds)
+    _ = app.keys(handle, "{ENTER}", allow_foreground=request.allow_foreground)
+    return last_point
+
+
 def create_graph(
     app: Capstone,
     handle_or_request: int | CreateGraphRequest | None = None,
     *,
     allow_foreground: bool = True,
 ) -> CreateGraphResult:
-    """Insert a graph into the active page through its display palette item."""
+    """Insert a graph into the active page and verify new widget creation."""
     if isinstance(handle_or_request, CreateGraphRequest):
         request = handle_or_request
     elif isinstance(handle_or_request, int):
@@ -358,6 +493,7 @@ def create_graph(
         msg = "Expected one Graph display palette item; inspect the current page."
         raise AutomationError(msg)
 
+    before_keys = {_graph_signature(c) for c in _graph_containers(snapshot.controls)}
     palette_item = matches[0]
     click_control(
         app,
@@ -366,65 +502,156 @@ def create_graph(
         double=True,
         allow_foreground=True,
     )
+    after = app.snapshot(request.handle, depth=16, limit=10_000)
+    if not after.truncated:
+        added = [
+            c
+            for c in _graph_containers(after.controls)
+            if _graph_signature(c) not in before_keys
+        ]
+        if len(added) == 1:
+            created = added[0]
+            label = created.name or created.ref
+            return CreateGraphResult(
+                detail=f"Graph inserted and verified ('{label}').",
+                verified=True,
+                graph_name=created.name or None,
+                target_ref=created.ref,
+            )
     return CreateGraphResult(
         detail="Graph inserted; inspect a fresh screenshot before selecting axes.",
         verified=False,
     )
 
 
-def fit_graph(
-    app: Capstone,
-    request: FitGraphRequest | None = None,
-) -> FitGraphResult:
-    """Dispatch an explicitly observed graph action offset without claiming readback."""
-    if request is None:
-        request = FitGraphRequest()
+def _validate_fit_request(
+    request: FitGraphRequest,
+    requested_bounds: dict[str, float] | None,
+) -> None:
     if request.mode not in SUPPORTED_FIT_MODES:
         msg = (
-            f"Unsupported mode '{request.mode}'. Supported modes: {SUPPORTED_FIT_MODES}"
+            f"Unsupported mode '{request.mode}'. "
+            f"Supported modes: {SUPPORTED_FIT_MODES}"
         )
         raise AutomationError(msg)
     if not request.allow_foreground:
         msg = "Graph scaling requires allow_foreground=true."
         raise AutomationError(msg)
-    if request.offset is None:
-        msg = "Provide an observed toolbar offset; no default graph click is safe."
+    if (
+        request.mode == "scale_to_fit"
+        and request.offset is None
+        and request.toolbar_label is None
+        and not request.auto_locate
+    ):
+        msg = (
+            "Provide an observed toolbar offset, toolbar_label, or auto_locate=true; "
+            "no default graph click is safe."
+        )
         raise AutomationError(msg)
+    if (
+        request.mode == "manual_bounds"
+        and request.offset is None
+        and requested_bounds is None
+    ):
+        msg = (
+            "manual_bounds requires x_min/x_max or y_min/y_max "
+            "(or an observed offset)."
+        )
+        raise AutomationError(msg)
+
+
+def _dispatch_fit_input(
+    app: Capstone,
+    snapshot: Snapshot,
+    target_ctrl: Control,
+    request: FitGraphRequest,
+    requested_bounds: dict[str, float] | None,
+) -> tuple[tuple[int, int], str]:
+    graph_label = target_ctrl.name or target_ctrl.ref
+    if request.offset is not None:
+        width = target_ctrl.bounds.right - target_ctrl.bounds.left
+        height = target_ctrl.bounds.bottom - target_ctrl.bounds.top
+        if not (0 <= request.offset.x < width and 0 <= request.offset.y < height):
+            msg = "Observed toolbar offset must be inside the selected graph."
+            raise AutomationError(msg)
+        target_x = target_ctrl.bounds.left + request.offset.x
+        target_y = target_ctrl.bounds.top + request.offset.y
+        app.click_point(
+            request.handle,
+            target_x,
+            target_y,
+            button="left",
+            allow_foreground=request.allow_foreground,
+        )
+        clicked = (target_x, target_y)
+        desc = (
+            f"Dispatched {request.mode} click at {clicked} on graph '{graph_label}'"
+        )
+        return clicked, desc
+    if request.mode == "scale_to_fit":
+        scale_btn = find_toolbar_button(
+            snapshot.controls,
+            target_ctrl,
+            SCALE_TO_FIT_KEYWORDS,
+            label=request.toolbar_label,
+        )
+        clicked = center_coords(scale_btn.bounds)
+        click_control(app, request.handle, scale_btn, allow_foreground=True)
+        btn_label = scale_btn.name or scale_btn.automation_id
+        desc = (
+            f"Activated Scale to Fit button '{btn_label}' "
+            f"at {clicked} on graph '{graph_label}'"
+        )
+        return clicked, desc
+    clicked = _apply_uia_manual_bounds(
+        app, request.handle, snapshot, target_ctrl, request,
+    )
+    return clicked, f"Applied manual bounds {requested_bounds} on graph '{graph_label}'"
+
+
+def fit_graph(
+    app: Capstone,
+    request: FitGraphRequest | None = None,
+) -> FitGraphResult:
+    """Scale a graph via toolbar/offset or apply manual numeric axis bounds."""
+    if request is None:
+        request = FitGraphRequest()
+    requested_bounds = _requested_bounds_dict(request)
+    _validate_fit_request(request, requested_bounds)
 
     snapshot = app.snapshot(request.handle, depth=16, limit=10_000)
     if snapshot.truncated:
         msg = "Graph scaling requires a complete snapshot."
         raise AutomationError(msg)
     target_ctrl = _find_graph_control(snapshot.controls, request.graph_name)
-    if not (
-        0 <= request.offset.x < target_ctrl.bounds.right - target_ctrl.bounds.left
-        and 0 <= request.offset.y < target_ctrl.bounds.bottom - target_ctrl.bounds.top
-    ):
-        msg = "Observed toolbar offset must be inside the selected graph."
-        raise AutomationError(msg)
-
-    target_x = target_ctrl.bounds.left + request.offset.x
-    target_y = target_ctrl.bounds.top + request.offset.y
-
-    app.click_point(
-        request.handle,
-        target_x,
-        target_y,
-        button="left",
-        allow_foreground=request.allow_foreground,
+    clicked, action_desc = _dispatch_fit_input(
+        app, snapshot, target_ctrl, request, requested_bounds,
     )
 
-    detail = (
-        f"Dispatched {request.mode} click at ({target_x}, {target_y}) "
-        f"on graph '{target_ctrl.name or target_ctrl.ref}'; "
-        "axis bounds have not been verified."
-    )
+    if request.verify_axes:
+        verified, axes = _verify_fit_axes(app, request)
+        detail = (
+            f"{action_desc}; verified axis scales."
+            if verified
+            else f"{action_desc}; axis bounds did not match requested targets."
+        )
+        return FitGraphResult(
+            mode=request.mode,
+            target_ref=target_ctrl.ref,
+            clicked_point=clicked,
+            verified=verified,
+            detail=detail,
+            requested_bounds=requested_bounds,
+            axes=axes,
+        )
+
     return FitGraphResult(
         mode=request.mode,
         target_ref=target_ctrl.ref,
-        clicked_point=(target_x, target_y),
+        clicked_point=clicked,
         verified=False,
-        detail=detail,
+        detail=f"{action_desc}; axis bounds have not been verified.",
+        requested_bounds=requested_bounds,
     )
 
 

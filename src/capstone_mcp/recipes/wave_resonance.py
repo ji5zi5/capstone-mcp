@@ -7,7 +7,12 @@ import math
 from typing import TYPE_CHECKING, Any, Final
 
 from capstone_mcp.numerics import compute_power_spectrum
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 if TYPE_CHECKING:
     from capstone_mcp.desktop import Capstone
@@ -119,12 +124,11 @@ class WaveResonanceRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message=(
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
                 "Automatic hardware setup is not implemented. Configure the wave "
                 "apparatus manually and provide recorded waveform or frequency data."
             ),
@@ -136,7 +140,6 @@ class WaveResonanceRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Validate caller-supplied waveform or harmonic resonance frequencies."""
-        del app
         params = parameters or {}
         if "times_s" in params and "values" in params:
             times = [float(t) for t in params["times_s"]]
@@ -175,6 +178,17 @@ class WaveResonanceRecipe(ExperimentRecipe):
                     "points_count": len(freqs),
                 },
             )
+        sourced = acquire_paired_from_source(
+            params,
+            app,
+            axis_hints=(
+                ("time", "independent_coordinate", "시간"),
+                ("sound intensity", "sound", "voltage", "소리", "전압", "진폭"),
+            ),
+            target_keys=("times_s", "values"),
+        )
+        if sourced is not None:
+            return sourced
         return RecipePhaseResult(
             phase="acquire",
             status="failed",

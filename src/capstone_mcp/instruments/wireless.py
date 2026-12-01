@@ -384,6 +384,47 @@ def _wizard_set_standard(
     return snapshot
 
 
+def _verify_calibration_finish(
+    app: Capstone,
+    post: Snapshot,
+) -> tuple[bool, str | None]:
+    """Verify wizard dismissal or completion feedback after Finish."""
+    if post.truncated:
+        return False, "Post-finish snapshot was incomplete."
+    err_kws = ("calibration failed", "invalid standard", "unable to calibrate")
+    ok_kws = (
+        "calibration complete",
+        "calibrated",
+        "calibration saved",
+        "calibration applied",
+    )
+    for ctrl in post.controls:
+        if not ctrl.visible or not ctrl.name.strip():
+            continue
+        low = ctrl.name.strip().casefold()
+        if any(err in low for err in err_kws):
+            return False, ctrl.name.strip()
+    for ctrl in post.controls:
+        if not ctrl.visible or not ctrl.name.strip():
+            continue
+        low = ctrl.name.strip().casefold()
+        if any(ok in low for ok in ok_kws):
+            return True, None
+    still_finishing = (
+        _find_wizard_button(post.controls, "Finish") is not None
+        or _find_wizard_button(post.controls, "Done") is not None
+    )
+    if still_finishing:
+        return False, None
+    with contextlib.suppress(AutomationError):
+        post_toggle = _find_palette_toggle(
+            post.controls, CALIBRATION_NAME, CALIBRATION_TOGGLE_SUFFIX,
+        )
+        if not _is_drawer_open(app, post_toggle):
+            return True, None
+    return False, None
+
+
 def _wizard_finish(app: Capstone, handle: int, snapshot: Snapshot) -> None:
     finish_btn = _find_wizard_button(
         snapshot.controls, "Finish",
@@ -455,16 +496,20 @@ def calibrate_sensor(
             )
 
         _wizard_finish(app, request.handle, snapshot)
+        post_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+        verified, note = _verify_calibration_finish(app, post_snap)
 
         detail = (
-            f"Calibration inputs sent for '{request.sensor_name}' ({normalized_cal}): "
-            f"Std1={request.standard_1}"
-            + (
-                f", Std2={request.standard_2}."
-                if request.standard_2 is not None
-                else "."
+            f"Calibration completed and verified for '{request.sensor_name}' "
+            f"({normalized_cal}): Std1={request.standard_1}"
+            if verified
+            else (
+                f"Calibration inputs sent for '{request.sensor_name}' "
+                f"({normalized_cal}): Std1={request.standard_1}"
             )
-        )
+        ) + (f", Std2={request.standard_2}." if request.standard_2 is not None else ".")
+        if note:
+            detail += f" {note}"
 
         return CalibrateSensorResult(
             sensor_name=request.sensor_name,
@@ -472,7 +517,7 @@ def calibrate_sensor(
             calibration_type=normalized_cal,
             standard_1=request.standard_1,
             standard_2=request.standard_2,
-            verified=False,
+            verified=verified,
             detail=detail,
         )
 
@@ -482,4 +527,6 @@ def calibrate_sensor(
             current_toggle = _find_palette_toggle(
                 fresh.controls, CALIBRATION_NAME, CALIBRATION_TOGGLE_SUFFIX,
             )
-            app.click(request.handle, current_toggle.ref, allow_foreground=True)
+            with contextlib.suppress(AutomationError):
+                if _is_drawer_open(app, current_toggle):
+                    app.click(request.handle, current_toggle.ref, allow_foreground=True)

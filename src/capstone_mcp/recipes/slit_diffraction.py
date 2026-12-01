@@ -9,7 +9,12 @@ from typing import Any, Final
 
 from capstone_mcp.desktop import Capstone
 from capstone_mcp.numerics.diffraction import fit_double_slit
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 
 @dataclass(frozen=True)
@@ -733,13 +738,14 @@ class SlitDiffractionRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message="Automatic hardware setup is not implemented. Configure the "
-            "experiment manually and provide recorded data for analysis.",
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
+                "Automatic hardware setup is not implemented. Configure the "
+                "experiment manually and provide recorded data for analysis."
+            ),
         )
 
     def acquire(
@@ -748,7 +754,6 @@ class SlitDiffractionRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Scan detector position across diffraction pattern and measure intensity."""
-        del app
         params = parameters or {}
         wl = float(params.get("wavelength_m", DEFAULT_LASER_WAVELENGTH_M))
         l_dist = float(params.get("screen_distance_m", DEFAULT_SCREEN_DISTANCE_M))
@@ -761,6 +766,24 @@ class SlitDiffractionRecipe(ExperimentRecipe):
             pos_mm = [float(p) * 1000.0 for p in params["positions_m"]]
             intensities = [float(i) for i in params["intensities"]]
         else:
+            sourced = acquire_paired_from_source(
+                params,
+                app,
+                axis_hints=(
+                    ("position", "distance", "위치", "거리"),
+                    ("light intensity", "intensity", "voltage", "빛의 세기", "세기"),
+                ),
+                target_keys=("positions_mm", "intensities"),
+            )
+            if sourced is not None:
+                if (
+                    sourced.status == "completed"
+                    and str(params.get("position_unit", "")).lower() == "m"
+                ):
+                    sourced.details["data"]["positions_mm"] = [
+                        p * 1000.0 for p in sourced.details["data"]["positions_mm"]
+                    ]
+                return sourced
             return RecipePhaseResult(
                 phase="acquire",
                 status="failed",

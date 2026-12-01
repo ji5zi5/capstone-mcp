@@ -200,3 +200,54 @@ def test_zero_sensor_specific_sensor_success(monkeypatch: pytest.MonkeyPatch) ->
     assert res.verified is False
     assert app.act.call_count == 1
     app.act.assert_called_once_with("ref:zero1", Action.INVOKE, allow_foreground=True)
+
+
+def test_zero_sensor_verifies_when_unzero_button_enables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "capstone_mcp.instruments.sensors.observe_recording",
+        MagicMock(return_value=(MagicMock(recording=False), "record")),
+    )
+    app = Capstone()
+    mock_window = Window(
+        handle=100, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=1000, bottom=800),
+    )
+    zero_btn = Control(
+        ref="ref:zero1", parent=None, name="Zero Force Sensor", control_type="Button",
+        automation_id="ForceSensor.ZeroButton", enabled=True, visible=True,
+        bounds=Bounds(left=100, top=700, right=150, bottom=730),
+    )
+    invoked = False
+
+    def _act(*_args: object, **_kwargs: object) -> None:
+        nonlocal invoked
+        invoked = True
+
+    def _snap(*_args: object, **_kwargs: object) -> Snapshot:
+        controls = [
+            zero_btn,
+            Control(
+                ref="ref:unzero1", parent=None, name="Remove Sensor Zero Offset",
+                control_type="Button", automation_id="ForceSensor.UnzeroButton",
+                enabled=invoked, visible=True,
+                bounds=Bounds(left=160, top=700, right=220, bottom=730),
+            ),
+        ]
+        return Snapshot(window=mock_window, controls=controls, truncated=False)
+
+    app.windows = MagicMock(return_value=[mock_window])
+    app.snapshot = _snap
+    app.act = MagicMock(side_effect=_act)
+
+    inst_res = manage_instrument(
+        app,
+        InstrumentRequest(
+            action=InstrumentAction.ZERO_SENSOR,
+            zero_sensor=ZeroSensorRequest(handle=100, sensor_name="Force Sensor"),
+        ),
+    )
+    assert isinstance(inst_res.zero_sensor, ZeroSensorResult)
+    assert inst_res.zero_sensor.verified is True
+    assert "confirmed in UI" in inst_res.zero_sensor.detail

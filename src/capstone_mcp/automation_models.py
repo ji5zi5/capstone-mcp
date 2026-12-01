@@ -76,8 +76,16 @@ class NativeRequest(Model):
     offset_x: int = 20
     offset_y: int = 20
     graph_name: str | None = None
+    toolbar_label: str | None = None
+    auto_locate: bool = False
+    x_min: float | None = None
+    x_max: float | None = None
+    y_min: float | None = None
+    y_max: float | None = None
+    verify_axes: bool = False
     expression: str = ""
     unit: str | None = None
+    variables: dict[str, str] | None = None
     keep_open: bool = False
     run_name: str = "last_run"
     sensor_name: str | None = None

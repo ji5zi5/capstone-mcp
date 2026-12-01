@@ -212,10 +212,73 @@ def test_generate_report_photoelectric_effect() -> None:
     assert report.regression is not None
     assert report.regression.r_squared == pytest.approx(1.0, rel=1e-4)
 
-    assert len(report.error_analysis) >= 1
-    h_row = next(r for r in report.error_analysis if r.symbol == "h")
-    assert h_row.experimental_value == pytest.approx(PLANCK_CONSTANT, rel=1e-3)
-    assert h_row.relative_error_percent < 1.0
+    assert len(report.error_analysis) == 1
+    assert report.error_analysis[0].symbol == "h"
+
+
+def test_generate_report_photoelectric_cathode_material_and_no_bogus_phi() -> None:
+    freqs = [5.19e14, 5.49e14, 6.88e14, 7.41e14, 8.22e14]
+    h_over_e = PLANCK_CONSTANT / ELEMENTARY_CHARGE
+    voltages = [h_over_e * f - 2.14 for f in freqs]
+    cs_report = generate_report(
+        experiment_id="photoelectric_effect",
+        data_series={"Frequency": freqs, "Stopping Voltage": voltages},
+        experiment_params={"cathode_material": "Cs"},
+    )
+    phi_row = next(r for r in cs_report.error_analysis if r.symbol == "phi")
+    assert phi_row.accepted_value == pytest.approx(2.14)
+    assert phi_row.relative_error_percent < 1e-4
+
+    no_param_report = generate_report(
+        experiment_id="photoelectric_effect",
+        data_series={"Frequency": freqs, "Stopping Voltage": voltages},
+    )
+    assert [r.symbol for r in no_param_report.error_analysis] == ["h"]
+
+
+@pytest.mark.anyio
+async def test_generate_report_dynamic_rlc_rc_wave_and_newton_params() -> None:
+    l_val, c_val = 0.01, 100e-6
+    f0_exact = 1.0 / (2.0 * math.pi * math.sqrt(l_val * c_val))
+    rlc_payload = (
+        '{"Frequency": [100.0, 140.0, 159.0, 180.0, 220.0], '
+        '"Resistor Voltage": [0.2, 0.7, 1.0, 0.72, 0.25]}'
+    )
+    rlc_res = await capstone_generate_lab_report(
+        file_path_or_run=rlc_payload,
+        experiment_id="rlc_resonance",
+        experiment_params={"inductance_h": l_val, "capacitance_f": c_val},
+    )
+    f0_row = next(r for r in rlc_res.lab_report.error_analysis if r.symbol == "f_0")
+    assert f0_row.accepted_value == pytest.approx(f0_exact, rel=1e-6)
+
+    rc_report = generate_report(
+        file_path_or_run="sample",
+        experiment_id="rc_circuit",
+        experiment_params={"resistance_ohm": 1000.0, "capacitance_f": 500e-6},
+    )
+    tau_row = next(r for r in rc_report.error_analysis if r.symbol == "tau")
+    assert tau_row.accepted_value == pytest.approx(0.5)
+    assert tau_row.relative_error_percent < 1e-2
+
+    wave_report = generate_report(
+        file_path_or_run="sample",
+        experiment_id="wave_resonance",
+        experiment_params={"pipe_length_m": 0.80, "speed_of_sound_m_s": 344.0},
+    )
+    assert wave_report.regression is not None
+    assert "FFT" in wave_report.regression.model_name
+    f1_row = next(r for r in wave_report.error_analysis if r.symbol == "f_1")
+    assert f1_row.accepted_value == pytest.approx(215.0)
+    assert f1_row.relative_error_percent < 3.0
+
+    newton_report = generate_report(
+        file_path_or_run="sample",
+        experiment_id="newton_second_law",
+        experiment_params={"total_mass_kg": 0.50},
+    )
+    m_row = next(r for r in newton_report.error_analysis if r.symbol == "m")
+    assert m_row.experimental_value == pytest.approx(0.50, abs=1e-4)
 
 
 def test_photoelectric_report_does_not_use_unidentified_axes() -> None:

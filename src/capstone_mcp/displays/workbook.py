@@ -223,6 +223,58 @@ def _find_layout_template_control(
     raise AutomationError(msg)
 
 
+def _as_strict_int(val: object) -> int | None:
+    if isinstance(val, bool):
+        return 1 if val else 0
+    if type(val) is int:
+        return val
+    return None
+
+
+def _is_layout_control_active(app: Capstone, ctrl: Control) -> bool:
+    """Return True only when UIA reports checked/selected state for ctrl."""
+    with contextlib.suppress(
+        AutomationError, AttributeError, RuntimeError, NoPatternInterfaceError,
+    ):
+        node = app.control(ctrl.ref)
+        toggle = getattr(node, "iface_toggle", None)
+        if toggle is not None:
+            for attr in ("ToggleState", "CurrentToggleState"):
+                if _as_strict_int(getattr(toggle, attr, None)) == 1:
+                    return True
+        sel = getattr(node, "iface_selection_item", None)
+        if sel is not None:
+            for attr in ("IsSelected", "CurrentIsSelected"):
+                if _as_strict_int(getattr(sel, attr, None)) == 1:
+                    return True
+    return False
+
+
+def _has_new_layout_indicator(
+    before_controls: list[Control],
+    after_controls: list[Control],
+    layout: PageLayoutTemplate,
+) -> bool:
+    """Check whether post-click controls show newly added layout status text."""
+    keywords = tuple(
+        kw for kw in LAYOUT_KEYWORDS.get(layout, ())
+        if kw not in ("grid", "template3")
+    )
+    status_types = ("Text", "Custom", "Group")
+    before_texts = {
+        " ".join(c.name.split()).casefold()
+        for c in before_controls
+        if c.visible and c.control_type in status_types and c.name.strip()
+    }
+    for ctrl in after_controls:
+        if not ctrl.visible or ctrl.control_type not in status_types:
+            continue
+        norm = " ".join(ctrl.name.split()).casefold()
+        if norm and norm not in before_texts and any(kw in norm for kw in keywords):
+            return True
+    return False
+
+
 def set_page_layout(
     app: Capstone,
     request: SetPageLayoutRequest,
@@ -246,14 +298,33 @@ def set_page_layout(
     template_ctrl = _find_layout_template_control(snapshot.controls, request.layout)
     click_control(app, request.handle, template_ctrl, allow_foreground=True)
 
+    post_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+    verified = False
+    if not post_snap.truncated:
+        with contextlib.suppress(AutomationError):
+            post_ctrl = _find_layout_template_control(
+                post_snap.controls, request.layout,
+            )
+            verified = _is_layout_control_active(app, post_ctrl)
+        if not verified:
+            verified = _has_new_layout_indicator(
+                snapshot.controls, post_snap.controls, request.layout,
+            )
+
     areas_count = LAYOUT_AREAS[request.layout]
-    detail = (f"Page layout '{request.layout}' requested ({areas_count} areas); "
-              "resulting layout is unverified.")
+    detail = (
+        f"Page layout '{request.layout}' applied and verified ({areas_count} areas)."
+        if verified
+        else (
+            f"Page layout '{request.layout}' requested ({areas_count} areas); "
+            "resulting layout is unverified."
+        )
+    )
 
     return SetPageLayoutResult(
         layout=request.layout,
         page_name=request.page_name,
         areas_created=areas_count,
-        verified=False,
+        verified=verified,
         detail=detail,
     )

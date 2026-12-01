@@ -71,7 +71,9 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
     async def capstone_plot(samples: PlotInput) -> Image:
         """Render a scatter/line plot of labeled numerical samples as a PNG image.
 
-        Generates an inline plot directly from numeric data points, without
+        Supports explicit axis bounds (x_range, y_range), custom image size
+        (width, height), optional point connections, and fitted curves
+        (fit_model='linear' | 'polynomial' | 'exponential' | 'sinusoid') without
         modifying the Capstone document workspace.
         """
         return Image(data=await anyio.to_thread.run_sync(render_plot, samples), format="png")
@@ -113,20 +115,23 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
             openWorldHint=False,
         ),
     )
-    async def capstone_create_calculation(
+    async def capstone_create_calculation(  # noqa: PLR0913
         expression: str,
         handle: int = 0,
         *,
         unit: str | None = None,
+        variables: dict[str, str] | None = None,
         allow_foreground: bool = True,
         keep_open: bool = False,
     ) -> CreateCalculationResult:
-        """Register a formula and optional unit in Capstone Calculator with auto-cleanup.
+        """Register a formula, variable bindings, and optional unit in Calculator.
 
         Args:
             expression: Mathematical formula (e.g. 'KE = 0.5 * [Mass] * [Velocity]^2').
             handle: Capstone main window handle (0 for active window).
             unit: Optional physical unit string for the computed variable (e.g. 'J').
+            variables: Optional variable/constant definitions to register before
+                the formula (e.g. {'m': '0.5', 'v': '[Velocity]'}).
             allow_foreground: Bring window to foreground for UI automation.
             keep_open: Leave calculator side drawer open after registration.
 
@@ -140,6 +145,7 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
                     handle=handle,
                     expression=expression,
                     unit=unit,
+                    variables=variables,
                     allow_foreground=allow_foreground,
                     keep_open=keep_open,
                 ),
@@ -163,6 +169,7 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
         output_path: str | None = None,
         run_id: str | None = None,
         axes: tuple[str, str] | None = None,
+        experiment_params: dict[str, JsonValue] | None = None,
         format: Literal["markdown", "html", "both"] = "markdown",  # noqa: A002
     ) -> GenerateLabReportResult:
         """Generate a formal physics laboratory report from experiment data.
@@ -170,27 +177,40 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
         Ingests data from a .cap archive, CSV file, or JSON payload,
         computes summary statistics, regression parameters (slope, intercept, R^2),
         performs error analysis against accepted theoretical physical constants
-        (e.g. Planck's constant h, resonant frequency f_0, adiabatic index gamma),
-        generates ASCII plots, and renders publication-ready Markdown and HTML.
+        or caller-supplied apparatus specs via experiment_params (e.g.
+        inductance_h, capacitance_f, cathode_material, work_function_ev,
+        resistance_ohm, total_mass_kg, pipe_length_m), and renders Markdown/HTML.
 
         Args:
             file_path_or_run: .cap archive, CSV/JSON file, inline JSON, or 'sample'.
             experiment_id: Canonical experiment identifier ('photoelectric_effect',
                 'rlc_resonance', 'forced_harmonic_oscillation', 'adiabatic_gas',
-                'slit_diffraction', 'polarization', or 'generic').
+                'slit_diffraction', 'polarization', 'rc_circuit', 'wave_resonance',
+                'momentum_conservation', 'newton_second_law', or 'generic').
             output_path: Optional new path to save the report without overwriting files.
             run_id: Saved run name or number for a .cap file with multiple runs.
             axes: Explicit (x, y) series for linear regression from a saved .cap file.
+            experiment_params: Optional hardware parameters for theoretical error
+                analysis (e.g. inductance_h, capacitance_f, cathode_material).
             format: Output format ('markdown', 'html', or 'both').
 
         Returns:
             Report, rendered text, and status. Large sample arrays are returned as
             aligned prefixes with original_point_counts. Fits use all input samples.
         """
+        extra_kwargs = (
+            {"experiment_params": experiment_params}
+            if experiment_params is not None
+            else {}
+        )
         report = await anyio.to_thread.run_sync(
             partial(
-                generate_report, file_path_or_run, experiment_id,
-                run_id=run_id, axes=axes,
+                generate_report,
+                file_path_or_run,
+                experiment_id,
+                run_id=run_id,
+                axes=axes,
+                **extra_kwargs,
             ),
         )
         rendered = await anyio.to_thread.run_sync(
@@ -239,17 +259,17 @@ def register_physics_tools(mcp: FastMCP, native: NativeCaller) -> dict[str, Any]
         action: str = "run",
         parameters: dict[str, JsonValue] | None = None,
     ) -> ExperimentMacroResult:
-        """Analyze supplied measurements for a supported physics experiment.
+        """Execute a supported physics experiment recipe (`setup`/`acquire`/`analyze`/`run`).
 
-        Use action='analyze' with measured arrays in parameters. Supported IDs:
-        photoelectric_effect, rlc_resonance, forced_harmonic_oscillation
-        (forced_oscillation), adiabatic_gas (heat_engine), slit_diffraction,
-        polarization (malus), rc_circuit (rc), wave_resonance (fft_resonance),
-        momentum_conservation (collision), and newton_second_law.
+        Supported IDs: photoelectric_effect, rlc_resonance,
+        forced_harmonic_oscillation (forced_oscillation), adiabatic_gas
+        (heat_engine), slit_diffraction, polarization (malus), rc_circuit (rc),
+        wave_resonance (fft_resonance), momentum_conservation (collision), and
+        newton_second_law.
 
-        'acquire' accepts previously recorded inputs. Automatic apparatus setup
-        and live acquisition are unavailable. 'run' stops at the first failed
-        phase. Inspect success, phase_results and error before reporting results.
+        Pass file_path (.cap/.csv/.tsv, plus optional run_id and axes) to load
+        and run full `setup -> acquire -> analyze` end-to-end, or pass recorded
+        arrays with `action='analyze'` (or `action='run'` + `skip_setup=True`).
         """
         params = dict(parameters or {})
         return await anyio.to_thread.run_sync(

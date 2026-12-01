@@ -2,11 +2,16 @@
 """Comprehensive unit and integration tests for Experiment Automation Macro Engine."""
 
 import math
+from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from capstone_mcp.acquisition import RecordingStatus
 from capstone_mcp.desktop import Capstone
+from capstone_mcp.displays import ReadTableResult
+from capstone_mcp.models import Bounds, Window
 from capstone_mcp.recipes import (
     AdiabaticGasRecipe,
     ExperimentRecipe,
@@ -22,6 +27,7 @@ from capstone_mcp.recipes import (
 from capstone_mcp.recipes.base import RecipePhaseResult
 from capstone_mcp.recipes.slit_diffraction import _find_local_extrema
 from capstone_mcp.server import capstone_run_experiment_macro
+from tests.test_experiment_analysis import _DatasetSpec, _write_cap
 
 # ---------------------------------------------------------------------------
 # Registry and Base Engine Tests
@@ -512,4 +518,87 @@ def test_diffraction_excessive_prominence_threshold_fails_cleanly() -> None:
     })
     assert result.status == "failed"
     assert "minimum" in result.message
+
+
+def test_recipes_run_end_to_end_from_csv_cap_and_live_table(tmp_path: Path) -> None:
+    # 1. CSV end-to-end run for rc_circuit
+    rc_csv = tmp_path / "rc.csv"
+    times = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2]
+    rc_csv.write_text(
+        "Time,Voltage\n" + "\n".join(f"{t},{5.0 * math.exp(-t / 0.5)}" for t in times),
+        encoding="utf-8",
+    )
+    rc_res = run_experiment_macro(
+        "rc_circuit",
+        action="run",
+        parameters={"file_path": str(rc_csv), "resistance_ohm": 1000.0, "capacitance_f": 5e-4},
+    )
+    assert rc_res.success is True
+    assert list(rc_res.phase_results) == ["setup", "acquire", "analyze"]
+    assert rc_res.data["analysis"]["time_constant_tau_s"] == pytest.approx(0.5, rel=1e-3)
+
+    # 2. .cap end-to-end run with PASCO radian unit ID conversion for polarization
+    pol_cap = tmp_path / "pol.cap"
+    angles_deg = [0.0, 20.0, 40.0, 60.0, 80.0, 100.0, 120.0, 150.0]
+    intensities = [3.0 + 90.0 * (math.cos(math.radians(a - 25.0)) ** 2) for a in angles_deg]
+    _write_cap(
+        pol_cap,
+        [
+            _DatasetSpec(
+                "{r1}", "{a}", "Angle", [math.radians(a) for a in angles_deg],
+                unit_id=2560, numeric_cache=True, independent_kind="interval",
+            ),
+            _DatasetSpec(
+                "{r1}", "{l}", "Light Intensity", intensities,
+                unit_id=5376, numeric_cache=True, independent_kind="interval",
+            ),
+        ],
+        runs={"{r1}": 1},
+    )
+    pol_res = run_experiment_macro(
+        "polarization",
+        action="run",
+        parameters={"file_path": str(pol_cap), "run_id": "Run #1"},
+    )
+    assert pol_res.success is True
+    assert pol_res.data["analysis"]["axis_offset_deg"] == pytest.approx(25.0, abs=1e-2)
+
+    # 3. Attached Capstone live preflight + Table readout for newton_second_law
+    mock_app = MagicMock(spec=Capstone)
+    mock_win = Window(
+        handle=1, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=800, bottom=600),
+    )
+    table_res = ReadTableResult(
+        columns=["Acceleration", "Force"],
+        rows=[
+            {"Acceleration": 1.0, "Force": 0.52},
+            {"Acceleration": 2.0, "Force": 1.02},
+            {"Acceleration": 3.0, "Force": 1.52},
+        ],
+        row_count=3, total_rows=3, page=1, page_size=5000, total_pages=1,
+    )
+    status = RecordingStatus(
+        window_handle=1,
+        process_id=1,
+        recording=False,
+        control_enabled=True,
+        time_display="0.00 s",
+        sampling_rate_display="50 Hz",
+    )
+    with (
+        patch("capstone_mcp.recipes.base.observe_recording", return_value=(status, mock_win)),
+        patch("capstone_mcp.recipes.base.read_table", return_value=table_res),
+    ):
+        live_res = get_recipe("newton_second_law").run({"handle": 1}, app=mock_app)
+    assert live_res.success is True
+    assert live_res.data["analysis"]["effective_mass_kg"] == pytest.approx(0.5, abs=1e-4)
+
+    # 4. skip_setup allows recorded arrays with action='run'
+    skip_res = run_experiment_macro(
+        "rc_circuit",
+        action="run",
+        parameters={"times_s": times, "voltages_v": [5.0 * math.exp(-t / 0.5) for t in times], "skip_setup": True},
+    )
+    assert skip_res.success is True
 

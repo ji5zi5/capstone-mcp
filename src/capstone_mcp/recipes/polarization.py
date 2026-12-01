@@ -6,7 +6,12 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any, Final
 
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 if TYPE_CHECKING:
     from capstone_mcp.desktop import Capstone
@@ -108,13 +113,14 @@ class PolarizationRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message="Automatic hardware setup is not implemented. Configure the "
-            "experiment manually and provide recorded data for analysis.",
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
+                "Automatic hardware setup is not implemented. Configure the "
+                "experiment manually and provide recorded data for analysis."
+            ),
         )
 
     def acquire(
@@ -123,7 +129,6 @@ class PolarizationRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Validate caller-supplied polarizer angle and light intensity samples."""
-        del app
         params = parameters or {}
         if "angles_deg" in params and "intensities" in params:
             angles = [float(a) for a in params["angles_deg"]]
@@ -132,6 +137,18 @@ class PolarizationRecipe(ExperimentRecipe):
             angles = [math.degrees(float(a)) for a in params["angles_rad"]]
             intensities = [float(i) for i in params["intensities"]]
         else:
+            sourced = acquire_paired_from_source(
+                params,
+                app,
+                axis_hints=(
+                    ("angle", "position", "각도", "각"),
+                    ("light intensity", "intensity", "빛의 세기", "세기"),
+                ),
+                target_keys=("angles_deg", "intensities"),
+                convert_rad_to_deg=True,
+            )
+            if sourced is not None:
+                return sourced
             return RecipePhaseResult(
                 phase="acquire",
                 status="failed",

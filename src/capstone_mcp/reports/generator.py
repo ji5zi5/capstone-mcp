@@ -8,11 +8,12 @@ import math
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from capstone_mcp.data_sources.adapters.capfile import read_saved_run_data
 from capstone_mcp.data_sources.adapters.csv_file import read_csv_all_columns
 from capstone_mcp.numerics import (
+    compute_power_spectrum,
     compute_series_summary,
     fit_exponential_decay,
     fit_linear_series,
@@ -57,11 +58,49 @@ AXIS_PADDING_RATIO: Final[float] = 0.05
 _PHYSICAL_FIT_AXES: Final = {
     "photoelectric_effect": ("Frequency", "Stopping Voltage"),
     "rlc_resonance": ("Frequency", "Resistor Voltage"),
+    "forced_harmonic_oscillation": ("Driver Frequency", "Amplitude"),
     "adiabatic_gas": ("Volume", "Pressure"),
+    "slit_diffraction": ("Position", "Light Intensity"),
     "polarization": ("Angle", "Light Intensity"),
     "rc_circuit": ("Time", "Voltage"),
+    "wave_resonance": ("Time", "Sound Intensity"),
+    "momentum_conservation": ("Time", "Total Momentum"),
     "newton_second_law": ("Acceleration", "Force"),
 }
+
+_CATHODE_WORK_FUNCTIONS_EV: Final[dict[str, float]] = {
+    "cs": 2.14,
+    "cesium": 2.14,
+    "k": 2.30,
+    "potassium": 2.30,
+    "na": 2.28,
+    "sodium": 2.28,
+    "li": 2.90,
+    "lithium": 2.90,
+    "ca": 2.87,
+    "calcium": 2.87,
+    "mg": 3.66,
+    "magnesium": 3.66,
+    "al": 4.28,
+    "aluminum": 4.28,
+    "aluminium": 4.28,
+    "zn": 4.33,
+    "zinc": 4.33,
+    "cu": 4.65,
+    "copper": 4.65,
+    "ag": 4.26,
+    "silver": 4.26,
+    "au": 5.10,
+    "gold": 5.10,
+}
+
+_DEMO_WORK_FUNCTION_EV: Final[float] = 1.85
+_DEMO_RLC_F0_HZ: Final[float] = 175.8
+_DEMO_RC_TAU_S: Final[float] = 0.5
+_DEFAULT_SOUND_SPEED_M_S: Final[float] = 343.0
+_PARABOLIC_EPSILON: Final[float] = 1e-12
+_PARABOLIC_MAX_SHIFT: Final[float] = 0.5
+_PARABOLIC_SPACING_TOL: Final[float] = 1e-2
 
 PASCO_RADIAN_UNIT_ID: Final[str] = "2560"
 
@@ -575,73 +614,177 @@ def _get_curriculum_info(
     )
 
 
-def _canonical_fallback_series(experiment_id: str) -> dict[str, list[float]]:
-    active_series: dict[str, list[float]] = {}
-    if experiment_id == "photoelectric_effect":
-        freqs = [8.214e14, 7.402e14, 6.876e14, 5.490e14, 5.196e14]
-        h_over_e = PLANCK_CONSTANT / ELEMENTARY_CHARGE
-        phi = 1.85
-        voltages = [h_over_e * f - phi for f in freqs]
-        active_series["Frequency"] = freqs
-        active_series["Stopping Voltage"] = voltages
-    elif experiment_id == "rlc_resonance":
-        frequencies = [50.0, 100.0, 150.0, 175.0, 200.0, 250.0, 300.0, 400.0, 500.0]
-        f0_th = 175.8
-        q_factor = 3.5
-        voltages = [
+def _sample_photoelectric() -> dict[str, list[float]]:
+    freqs = [8.214e14, 7.402e14, 6.876e14, 5.490e14, 5.196e14]
+    h_over_e = PLANCK_CONSTANT / ELEMENTARY_CHARGE
+    voltages = [h_over_e * f - _DEMO_WORK_FUNCTION_EV for f in freqs]
+    return {"Frequency": freqs, "Stopping Voltage": voltages}
+
+
+def _sample_rlc() -> dict[str, list[float]]:
+    frequencies = [50.0, 100.0, 150.0, 175.0, 200.0, 250.0, 300.0, 400.0, 500.0]
+    q_factor = 3.5
+    voltages = [
+        1.0
+        / math.sqrt(
             1.0
-            / math.sqrt(
-                1.0 + q_factor * q_factor * ((f / f0_th) - (f0_th / f)) ** 2,
-            )
-            for f in frequencies
-        ]
-        active_series["Frequency"] = frequencies
-        active_series["Resistor Voltage"] = voltages
-    elif experiment_id == "adiabatic_gas":
-        volumes = [100.0, 90.0, 80.0, 70.0, 60.0, 50.0]
-        pressures = [101.3 * ((100.0 / v) ** 1.40) for v in volumes]
-        active_series["Volume"] = volumes
-        active_series["Pressure"] = pressures
-    elif experiment_id == "forced_harmonic_oscillation":
-        frequencies = [0.5, 0.8, 1.0, 1.1, 1.2, 1.3, 1.5, 1.8]
-        amplitudes = [0.02, 0.05, 0.12, 0.28, 0.15, 0.09, 0.04, 0.02]
-        active_series["Driver Frequency"] = frequencies
-        active_series["Amplitude"] = amplitudes
-    elif experiment_id == "slit_diffraction":
-        positions = [-0.04, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.04]
-        intensities = [0.05, 0.15, 0.35, 0.80, 1.0, 0.80, 0.35, 0.15, 0.05]
-        active_series["Position"] = positions
-        active_series["Light Intensity"] = intensities
-    elif experiment_id == "polarization":
-        angles = [0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0, 120.0, 150.0, 180.0]
-        intensities = [
-            100.0 * (math.cos(math.radians(angle - 15.0)) ** 2) + 2.0
-            for angle in angles
-        ]
-        active_series["Angle"] = angles
-        active_series["Light Intensity"] = intensities
-    elif experiment_id == "rc_circuit":
-        times = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5]
-        voltages = [5.0 * math.exp(-t / 0.5) for t in times]
-        active_series["Time"] = times
-        active_series["Voltage"] = voltages
-    elif experiment_id == "newton_second_law":
-        accels = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
-        forces = [0.5 * a + 0.02 for a in accels]
-        active_series["Acceleration"] = accels
-        active_series["Force"] = forces
-    else:
-        active_series["x"] = [1.0, 2.0, 3.0, 4.0, 5.0]
-        active_series["y"] = [2.0, 4.0, 6.0, 8.0, 10.0]
-    return active_series
+            + (q_factor * ((f / _DEMO_RLC_F0_HZ) - (_DEMO_RLC_F0_HZ / f))) ** 2,
+        )
+        for f in frequencies
+    ]
+    return {"Frequency": frequencies, "Resistor Voltage": voltages}
+
+
+def _sample_adiabatic() -> dict[str, list[float]]:
+    volumes = [100.0, 90.0, 80.0, 70.0, 60.0, 50.0]
+    return {
+        "Volume": volumes,
+        "Pressure": [101.3 * ((100.0 / v) ** 1.40) for v in volumes],
+    }
+
+
+def _sample_polarization() -> dict[str, list[float]]:
+    angles = [0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0, 120.0, 150.0, 180.0]
+    return {
+        "Angle": angles,
+        "Light Intensity": [
+            100.0 * (math.cos(math.radians(a - 15.0)) ** 2) + 2.0 for a in angles
+        ],
+    }
+
+
+def _sample_wave_resonance() -> dict[str, list[float]]:
+    times = [i / 2000.0 for i in range(128)]
+    return {
+        "Time": times,
+        "Sound Intensity": [
+            math.sin(2.0 * math.pi * 215.0 * t)
+            + 0.45 * math.sin(2.0 * math.pi * 430.0 * t)
+            for t in times
+        ],
+    }
+
+
+def _canonical_fallback_series(experiment_id: str) -> dict[str, list[float]]:
+    static_samples: dict[str, dict[str, list[float]]] = {
+        "forced_harmonic_oscillation": {
+            "Driver Frequency": [0.5, 0.8, 1.0, 1.1, 1.2, 1.3, 1.5, 1.8],
+            "Amplitude": [0.02, 0.05, 0.12, 0.28, 0.15, 0.09, 0.04, 0.02],
+        },
+        "slit_diffraction": {
+            "Position": [-0.04, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.04],
+            "Light Intensity": [0.05, 0.15, 0.35, 0.80, 1.0, 0.80, 0.35, 0.15, 0.05],
+        },
+        "rc_circuit": {
+            "Time": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5],
+            "Voltage": [
+                5.0 * math.exp(-t / _DEMO_RC_TAU_S)
+                for t in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5)
+            ],
+        },
+        "momentum_conservation": {
+            "Time": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+            "Total Momentum": [0.60, 0.60, 0.59, 0.59, 0.58, 0.58],
+        },
+        "newton_second_law": {
+            "Acceleration": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
+            "Force": [0.5 * a + 0.02 for a in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0)],
+        },
+    }
+    builders = {
+        "photoelectric_effect": _sample_photoelectric,
+        "rlc_resonance": _sample_rlc,
+        "adiabatic_gas": _sample_adiabatic,
+        "polarization": _sample_polarization,
+        "wave_resonance": _sample_wave_resonance,
+    }
+    if experiment_id in builders:
+        return builders[experiment_id]()
+    if experiment_id in static_samples:
+        return dict(static_samples[experiment_id])
+    return {"x": [1.0, 2.0, 3.0, 4.0, 5.0], "y": [2.0, 4.0, 6.0, 8.0, 10.0]}
+
+
+def _positive_param(params: dict[str, Any] | None, *keys: str) -> float | None:
+    if not params:
+        return None
+    for key in keys:
+        raw = params.get(key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            val = float(raw)
+            if math.isfinite(val) and val > 0:
+                return val
+    return None
+
+
+def _parabolic_peak_x(x_vals: list[float], y_vals: list[float]) -> float:
+    max_idx = y_vals.index(max(y_vals))
+    if 0 < max_idx < len(x_vals) - 1:
+        x0, x1, x2 = x_vals[max_idx - 1], x_vals[max_idx], x_vals[max_idx + 1]
+        y0, y1, y2 = y_vals[max_idx - 1], y_vals[max_idx], y_vals[max_idx + 1]
+        if (
+            x0 < x1 < x2
+            and math.isclose(x1 - x0, x2 - x1, rel_tol=_PARABOLIC_SPACING_TOL)
+        ):
+            denom = y0 - 2.0 * y1 + y2
+            if abs(denom) > _PARABOLIC_EPSILON:
+                shift = _PARABOLIC_MAX_SHIFT * (y0 - y2) / denom
+                if -_PARABOLIC_MAX_SHIFT <= shift <= _PARABOLIC_MAX_SHIFT:
+                    return x1 + shift * (x2 - x1)
+    return x_vals[max_idx]
+
+
+def _resolve_photoelectric_work_function(
+    params: dict[str, Any] | None,
+    *,
+    is_sample: bool,
+) -> tuple[float | None, str]:
+    explicit = _positive_param(params, "work_function_ev")
+    if explicit is not None:
+        return explicit, "Cathode Work Function (phi)"
+    material = (params or {}).get("cathode_material")
+    if isinstance(material, str):
+        phi = _CATHODE_WORK_FUNCTIONS_EV.get(material.strip().lower())
+        if phi is not None:
+            return phi, f"Cathode Work Function ({material.strip()}, phi)"
+    if is_sample:
+        return _DEMO_WORK_FUNCTION_EV, "Cathode Work Function (phi)"
+    return None, ""
+
+
+def _resolve_rlc_target(
+    params: dict[str, Any] | None,
+    *,
+    is_sample: bool,
+) -> tuple[float, str, float | None]:
+    inductance = _positive_param(params, "inductance_h", "L")
+    capacitance = _positive_param(params, "capacitance_f", "C")
+    resistance = _positive_param(params, "resistance_ohm", "R")
+    if inductance is not None and capacitance is not None:
+        f0 = 1.0 / (2.0 * math.pi * math.sqrt(inductance * capacitance))
+        q_th = (
+            (1.0 / resistance) * math.sqrt(inductance / capacitance)
+            if resistance is not None
+            else None
+        )
+        return f0, "Resonant Frequency (f_0)", q_th
+    explicit_f0 = _positive_param(params, "theoretical_f0_hz", "f0_hz")
+    if explicit_f0 is not None:
+        return explicit_f0, "Resonant Frequency (f_0)", None
+    if is_sample:
+        return _DEMO_RLC_F0_HZ, "Resonant Frequency (f_0)", None
+    return _DEMO_RLC_F0_HZ, "Resonant Frequency (f_0, default ref)", None
 
 
 def _analyze_constants(
     experiment_id: str,
-    x_vals: list[float],
-    y_vals: list[float],
+    xy_pair: tuple[list[float], list[float]],
     regression: RegressionSummary,
+    experiment_params: dict[str, Any] | None = None,
+    *,
+    is_sample: bool = False,
 ) -> list[ErrorAnalysisRow]:
+    x_vals, y_vals = xy_pair
     error_analysis: list[ErrorAnalysisRow] = []
     if experiment_id == "photoelectric_effect":
         exp_h = regression.slope * ELEMENTARY_CHARGE
@@ -654,36 +797,67 @@ def _analyze_constants(
                 unit="J*s",
             ),
         )
-        phi_ev = -regression.intercept
-        error_analysis.append(
-            compute_error_analysis(
-                accepted_value=1.85,
-                experimental_value=phi_ev,
-                parameter_name="Cathode Work Function (phi)",
-                symbol="phi",
-                unit="eV",
-            ),
+        phi_th, phi_label = _resolve_photoelectric_work_function(
+            experiment_params, is_sample=is_sample,
         )
+        if phi_th is not None:
+            error_analysis.append(
+                compute_error_analysis(
+                    accepted_value=phi_th,
+                    experimental_value=-regression.intercept,
+                    parameter_name=phi_label,
+                    symbol="phi",
+                    unit="eV",
+                ),
+            )
     elif experiment_id == "rlc_resonance":
-        max_v = max(y_vals)
-        max_idx = y_vals.index(max_v)
-        peak_freq = x_vals[max_idx]
-        f0_th = 175.8
+        peak_freq = _parabolic_peak_x(x_vals, y_vals)
+        f0_th, f0_label, _q_th = _resolve_rlc_target(
+            experiment_params, is_sample=is_sample,
+        )
         error_analysis.append(
             compute_error_analysis(
                 accepted_value=f0_th,
                 experimental_value=peak_freq,
-                parameter_name="Resonant Frequency (f_0)",
+                parameter_name=f0_label,
                 symbol="f_0",
                 unit="Hz",
             ),
         )
+    elif experiment_id == "newton_second_law":
+        mass_th = _positive_param(experiment_params, "total_mass_kg", "mass_kg")
+        if mass_th is not None:
+            error_analysis.append(
+                compute_error_analysis(
+                    accepted_value=mass_th,
+                    experimental_value=regression.slope,
+                    parameter_name="Accelerating Mass (m)",
+                    symbol="m",
+                    unit="kg",
+                ),
+            )
+    elif experiment_id == "forced_harmonic_oscillation":
+        k_val = _positive_param(experiment_params, "spring_constant_n_m", "k")
+        m_val = _positive_param(experiment_params, "mass_kg", "m")
+        if k_val is not None and m_val is not None:
+            f0_th = math.sqrt(k_val / m_val) / (2.0 * math.pi)
+            error_analysis.append(
+                compute_error_analysis(
+                    accepted_value=f0_th,
+                    experimental_value=_parabolic_peak_x(x_vals, y_vals),
+                    parameter_name="Natural Frequency (f_0)",
+                    symbol="f_0",
+                    unit="Hz",
+                ),
+            )
     return error_analysis
 
 
 def _fit_adiabatic(
     x_vals: list[float],
     y_vals: list[float],
+    *,
+    experiment_params: dict[str, Any] | None = None,
 ) -> tuple[RegressionSummary | None, list[ErrorAnalysisRow], str]:
     if not all(math.isfinite(v) and v > 0 for v in (*x_vals, *y_vals)):
         msg = "Adiabatic fitting requires finite positive volume and absolute pressure."
@@ -704,9 +878,10 @@ def _fit_adiabatic(
             f"thermodynamic stability (gamma >= {MIN_PHYSICAL_ADIABATIC_GAMMA:.1f})."
         )
         raise ValueError(msg)
+    gamma_th = _positive_param(experiment_params, "gamma_theory") or ADIABATIC_INDEX_AIR
     errs = [
         compute_error_analysis(
-            accepted_value=ADIABATIC_INDEX_AIR,
+            accepted_value=gamma_th,
             experimental_value=exp_gamma,
             parameter_name="Adiabatic Index (gamma)",
             symbol="gamma",
@@ -765,6 +940,9 @@ def _fit_polarization(
 def _fit_rc_circuit(
     x_vals: list[float],
     y_vals: list[float],
+    *,
+    experiment_params: dict[str, Any] | None = None,
+    is_sample: bool = False,
 ) -> tuple[RegressionSummary, list[ErrorAnalysisRow], str]:
     with_offset = y_vals[-1] > y_vals[0] or min(y_vals) <= 0.0
     exp_fit = fit_exponential_decay(x_vals, y_vals, with_offset=with_offset)
@@ -790,16 +968,91 @@ def _fit_rc_circuit(
         fit=None,
         labels=("Time", "Voltage"),
     )
-    return reg, [], plot
+    errs: list[ErrorAnalysisRow] = []
+    if exp_fit.tau is not None:
+        r_val = _positive_param(experiment_params, "resistance_ohm", "R")
+        c_val = _positive_param(experiment_params, "capacitance_f", "C")
+        tau_th = (
+            r_val * c_val
+            if r_val is not None and c_val is not None
+            else _positive_param(experiment_params, "theoretical_tau_s", "tau_s")
+            or (_DEMO_RC_TAU_S if is_sample else None)
+        )
+        if tau_th is not None:
+            errs.append(
+                compute_error_analysis(
+                    accepted_value=tau_th,
+                    experimental_value=exp_fit.tau,
+                    parameter_name="RC Time Constant (tau)",
+                    symbol="tau",
+                    unit="s",
+                ),
+            )
+    return reg, errs, plot
 
 
-def _fit_general(
-    experiment_id: str,
+def _fit_wave_resonance(
     x_vals: list[float],
     y_vals: list[float],
+    *,
+    experiment_params: dict[str, Any] | None = None,
+) -> tuple[RegressionSummary, list[ErrorAnalysisRow], str]:
+    spectrum = compute_power_spectrum(x_vals, y_vals, remove_dc=True)
+    peak = spectrum.peaks[0] if spectrum.peaks else None
+    freq_hz = peak.frequency_hz if peak is not None else 0.0
+    amp = peak.amplitude if peak is not None else 0.0
+    reg = RegressionSummary(
+        model_name="FFT Standing Wave Harmonic Analysis",
+        slope=freq_hz,
+        intercept=amp,
+        r_squared=None,
+        equation=(
+            f"Dominant frequency f_1 = {freq_hz:.3f} Hz "
+            f"(peak amplitude = {amp:.4g})"
+        ),
+        x_variable="Time",
+        y_variable="Sound Intensity",
+        x_unit="s",
+        y_unit="",
+    )
+    plot = generate_ascii_plot(
+        x_vals,
+        y_vals,
+        fit=None,
+        labels=("Time", "Sound Intensity"),
+    )
+    errs: list[ErrorAnalysisRow] = []
+    pipe_len = _positive_param(experiment_params, "pipe_length_m", "length_m")
+    if pipe_len is not None and freq_hz > 0:
+        sound_speed = (
+            _positive_param(experiment_params, "speed_of_sound_m_s")
+            or _DEFAULT_SOUND_SPEED_M_S
+        )
+        open_ended = bool((experiment_params or {}).get("open_ended", True))
+        divisor = 2.0 * pipe_len if open_ended else 4.0 * pipe_len
+        f_th = sound_speed / divisor
+        errs.append(
+            compute_error_analysis(
+                accepted_value=f_th,
+                experimental_value=freq_hz,
+                parameter_name="Fundamental Standing Frequency (f_1)",
+                symbol="f_1",
+                unit="Hz",
+            ),
+        )
+    return reg, errs, plot
+
+
+def _fit_general(  # noqa: PLR0913
+    experiment_id: str,
+    xy_pair: tuple[list[float], list[float]],
     variables: tuple[str, str],
     units: tuple[str, str],
+    experiment_params: dict[str, Any] | None = None,
+    *,
+    is_sample: bool = False,
 ) -> tuple[RegressionSummary, list[ErrorAnalysisRow], str]:
+    x_vals, y_vals = xy_pair
     reg = compute_linear_regression(
         x_vals,
         y_vals,
@@ -812,7 +1065,13 @@ def _fit_general(
         fit=(reg.slope, reg.intercept),
         labels=variables,
     )
-    errs = _analyze_constants(experiment_id, x_vals, y_vals, reg)
+    errs = _analyze_constants(
+        experiment_id,
+        (x_vals, y_vals),
+        reg,
+        experiment_params,
+        is_sample=is_sample,
+    )
     return reg, errs, plot
 
 
@@ -839,12 +1098,14 @@ def _extract_finite_xy(
     return x_key, y_key, x_vals, y_vals
 
 
-def _compute_fit(
+def _compute_fit(  # noqa: PLR0913
     experiment_id: str,
     active_series: dict[str, list[float]],
     units_map: dict[str, str],
     *,
     raw_units_map: dict[str, str] | None = None,
+    experiment_params: dict[str, Any] | None = None,
+    is_sample: bool = False,
 ) -> tuple[RegressionSummary | None, list[ErrorAnalysisRow], str]:
     extracted = _extract_finite_xy(active_series)
     if extracted is None:
@@ -852,16 +1113,28 @@ def _compute_fit(
     x_key, y_key, x_vals, y_vals = extracted
 
     if experiment_id == "adiabatic_gas":
-        return _fit_adiabatic(x_vals, y_vals)
+        return _fit_adiabatic(
+            x_vals, y_vals, experiment_params=experiment_params,
+        )
     if experiment_id == "polarization":
         x_unit = (raw_units_map or {}).get(x_key, "")
         return _fit_polarization(x_vals, y_vals, x_unit=x_unit)
     if experiment_id == "rc_circuit":
-        return _fit_rc_circuit(x_vals, y_vals)
+        return _fit_rc_circuit(
+            x_vals, y_vals, experiment_params=experiment_params, is_sample=is_sample,
+        )
+    if experiment_id == "wave_resonance":
+        return _fit_wave_resonance(
+            x_vals, y_vals, experiment_params=experiment_params,
+        )
 
     return _fit_general(
-        experiment_id, x_vals, y_vals, (x_key, y_key),
+        experiment_id,
+        (x_vals, y_vals),
+        (x_key, y_key),
         (units_map.get(x_key, ""), units_map.get(y_key, "")),
+        experiment_params,
+        is_sample=is_sample,
     )
 
 
@@ -939,6 +1212,7 @@ def generate_report(  # noqa: PLR0913
     apparatus: list[str] | None = None,
     run_id: str | None = None,
     axes: tuple[str, str] | None = None,
+    experiment_params: dict[str, Any] | None = None,
 ) -> LabReport:
     """Generate a complete, structured laboratory report with statistics."""
     now_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -995,6 +1269,8 @@ def generate_report(  # noqa: PLR0913
         "Light Intensity": "V",
         "Time": "s",
         "Voltage": "V",
+        "Sound Intensity": "",
+        "Total Momentum": "kg*m/s",
         "Acceleration": "m/s^2",
         "Force": "N",
         "x": "",
@@ -1033,6 +1309,8 @@ def generate_report(  # noqa: PLR0913
         active_series if plotted_data is None else plotted_data,
         units_map,
         raw_units_map=raw_units_map,
+        experiment_params=experiment_params,
+        is_sample=(file_path_or_run == "sample"),
     )
 
     run_name = None if saved is None else saved.run_id

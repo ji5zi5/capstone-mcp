@@ -401,3 +401,49 @@ def test_multiple_workbook_items_or_graphs_are_refused() -> None:
         _ = parse_graph_xml(multiple_workbooks)
     with pytest.raises(GraphStateError):
         _ = parse_graph_xml(multiple_graphs)
+
+
+def test_parse_graph_xml_extracts_axis_scales_and_rejects_malformed_axes() -> None:
+    axes_block = """
+    <LineGraphPlotAreaElement>
+      <ZPlotArea>
+        <ZLinearAxis>
+          <BundleInput BundleIndex="0" BundleMeasID="{meas-x}" BundleDataSetID="{ds-x}" />
+          <BundleInput BundleIndex="1" BundleMeasID="{00000000-0000-0000-0000-000000000000}" BundleDataSetID="{00000000-0000-0000-0000-000000000000}" />
+          <ZLinearAxisScaleValueController
+            ZLASVCMinimumUnitValue="-0.5"
+            ZLASVCMaximumUnitValue="12.5"
+            ZLASVCLockEndPoints="1"
+            ZLASVCUnitRange="13.0"
+            ZLASVCMajorDivisionSize="2.0"
+            ZLASVCNumberOfMinorDivisions="5" />
+        </ZLinearAxis>
+        <ZPlotAreaRenderSet>
+          <ZRenderSet>
+            <ZLinearAxis>
+              <BundleInput BundleIndex="1" BundleMeasID="{meas-y}" BundleDataSetID="{ds-y}" />
+              <ZLinearAxisScaleValueController
+                ZLASVCMinimumUnitValue="-10.0"
+                ZLASVCMaximumUnitValue="40.0"
+                ZLASVCLockEndPoints="0" />
+            </ZLinearAxis>
+          </ZRenderSet>
+        </ZPlotAreaRenderSet>
+      </ZPlotArea>
+    </LineGraphPlotAreaElement>
+    """
+    xml = _payload().replace(b"<GraphPlot>", axes_block.encode() + b"<GraphPlot>")
+    state = parse_graph_xml(xml)
+    assert len(state.axes) == 2
+    assert state.axes[0].axis_role == "x"
+    assert state.axes[0].min_value == pytest.approx(-0.5)
+    assert state.axes[0].max_value == pytest.approx(12.5)
+    assert state.axes[0].locked is True
+    assert state.axes[0].bindings[0].source_id == "{meas-x}"
+    assert state.axes[1].axis_role == "y"
+    assert state.axes[1].locked is False
+    assert state.axes[1].bindings[0].source_id == "{meas-y}"
+
+    bad_xml = xml.replace(b'ZLASVCMinimumUnitValue="-0.5"', b'ZLASVCMinimumUnitValue="nan"')
+    with pytest.raises(GraphStateError, match="non-finite"):
+        _ = parse_graph_xml(bad_xml)

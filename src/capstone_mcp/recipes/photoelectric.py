@@ -5,7 +5,12 @@ import math
 from typing import Any, Final
 
 from capstone_mcp.desktop import Capstone
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 SPEED_OF_LIGHT: Final[float] = 299792458.0  # m/s
 ELEMENTARY_CHARGE: Final[float] = 1.602176634e-19  # C
@@ -15,6 +20,7 @@ HE_ACCEPTED: Final[float] = (
 )
 
 MIN_REGRESSION_POINTS: Final[int] = 3
+_MIN_HZ_THRESHOLD: Final[float] = 1e9
 
 CANONICAL_WAVELENGTHS_NM: Final[list[float]] = [
     365.0,  # Mercury ultraviolet line
@@ -49,13 +55,14 @@ class PhotoelectricEffectRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message="Automatic hardware setup is not implemented. Configure the "
-            "experiment manually and provide recorded data for analysis.",
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
+                "Automatic hardware setup is not implemented. Configure the "
+                "experiment manually and provide recorded data for analysis."
+            ),
         )
 
     def acquire(
@@ -64,7 +71,6 @@ class PhotoelectricEffectRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Sample stopping potential at each mercury emission line."""
-        del app
         params = parameters or {}
         wavelengths: list[float] = [
             float(w) for w in params.get("wavelengths_nm", CANONICAL_WAVELENGTHS_NM)
@@ -76,6 +82,25 @@ class PhotoelectricEffectRecipe(ExperimentRecipe):
         elif "stopping_voltages" in params:
             voltages = [float(v) for v in params["stopping_voltages"]]
         else:
+            sourced = acquire_paired_from_source(
+                params,
+                app,
+                axis_hints=(
+                    ("wavelength", "frequency", "freq", "진동수", "파장"),
+                    ("stopping voltage", "voltage", "정지 전압", "전압"),
+                ),
+                target_keys=("wavelengths_nm", "stopping_voltages_v"),
+            )
+            if sourced is not None:
+                if sourced.status == "completed":
+                    raw_x = list(sourced.details["data"]["wavelengths_nm"])
+                    # If frequencies (>> 1e9 Hz) were stored instead of wavelengths (nm)
+                    if max(raw_x) > _MIN_HZ_THRESHOLD:
+                        sourced.details["data"]["frequencies_hz"] = raw_x
+                        sourced.details["data"]["wavelengths_nm"] = [
+                            (SPEED_OF_LIGHT / f) * 1e9 for f in raw_x
+                        ]
+                return sourced
             return RecipePhaseResult(
                 phase="acquire",
                 status="failed",

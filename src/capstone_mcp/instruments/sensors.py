@@ -367,6 +367,37 @@ def _zero_buttons(app: Capstone, handle: int) -> list[Control]:
     return [ctrl for ctrl in snapshot.controls if _is_zero_button(ctrl)]
 
 
+def _is_unzero_enabled(ctrl: Control) -> bool:
+    if not ctrl.visible or not ctrl.enabled or ctrl.control_type != "Button":
+        return False
+    tail = ctrl.automation_id.rsplit(".", 1)[-1].casefold()
+    name = ctrl.name.strip().casefold()
+    return tail == "unzerobutton" or "remove sensor zero offset" in name
+
+
+def _verify_zero_outcome(
+    before_unzero: set[tuple[str, str]],
+    before_texts: set[str],
+    post_snap: Snapshot,
+) -> bool:
+    if post_snap.truncated:
+        return False
+    for ctrl in post_snap.controls:
+        if not ctrl.visible:
+            continue
+        if (
+            _is_unzero_enabled(ctrl)
+            and (ctrl.automation_id, ctrl.name) not in before_unzero
+        ):
+            return True
+        cname = ctrl.name.strip().casefold()
+        if cname and cname not in before_texts and any(
+            kw in cname for kw in ("zeroed", "tared", "offset cleared", "zero complete")
+        ):
+            return True
+    return False
+
+
 def zero_sensor(app: Capstone, request: ZeroSensorRequest) -> ZeroSensorResult:
     """Execute zero/tare for a specified sensor or all zeroable sensors."""
     if not request.allow_foreground:
@@ -377,7 +408,21 @@ def zero_sensor(app: Capstone, request: ZeroSensorRequest) -> ZeroSensorResult:
     if recording.recording:
         msg = "Stop recording before zeroing sensors."
         raise AutomationError(msg)
-    zero_buttons = _zero_buttons(app, request.handle)
+    initial_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+    if initial_snap.truncated:
+        msg = "Sensor zeroing requires a complete snapshot."
+        raise AutomationError(msg)
+    zero_buttons = [ctrl for ctrl in initial_snap.controls if _is_zero_button(ctrl)]
+    before_unzero = {
+        (c.automation_id, c.name)
+        for c in initial_snap.controls
+        if _is_unzero_enabled(c)
+    }
+    before_texts = {
+        c.name.strip().casefold()
+        for c in initial_snap.controls
+        if c.visible and c.name.strip()
+    }
 
     if not zero_buttons:
         msg = "No zeroable sensors or Zero buttons found in the active window."
@@ -416,6 +461,8 @@ def zero_sensor(app: Capstone, request: ZeroSensorRequest) -> ZeroSensorResult:
         _ = app.act(matches[0].ref, Action.INVOKE, allow_foreground=True)
         zeroed_names.append(btn.name.strip() or btn.automation_id)
 
+    post_snap = app.snapshot(request.handle, depth=16, limit=10_000)
+    verified = _verify_zero_outcome(before_unzero, before_texts, post_snap)
     detail = (
         f"Zero/Tare input delivered for {len(zeroed_names)} sensor(s): "
         f"{', '.join(zeroed_names)}."
@@ -423,6 +470,11 @@ def zero_sensor(app: Capstone, request: ZeroSensorRequest) -> ZeroSensorResult:
 
     return ZeroSensorResult(
         zeroed_sensors=zeroed_names,
-        verified=False,
-        detail=detail + " Hardware completion is unverified; confirm before recording.",
+        verified=verified,
+        detail=(
+            detail + " Zero offset confirmed in UI."
+            if verified
+            else detail
+            + " Hardware completion is unverified; confirm before recording."
+        ),
     )

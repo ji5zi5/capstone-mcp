@@ -18,10 +18,11 @@ CALC_ADD_SUFFIX: Final = ".AddCalc"
 CALC_ACCEPT_SUFFIX: Final = ".AcceptCalc"
 CALC_FEEDBACK_SUFFIX: Final = ".CalcFeedback"
 _ROW_ALIGNMENT_TOLERANCE_PX: Final = 6
+_AWAITING_VAR_FEEDBACK: Final = "calculation variable awaiting definition."
 _READY_FEEDBACKS: Final = frozenset({
     "",
     "expression empty",
-    "calculation variable awaiting definition.",
+    _AWAITING_VAR_FEEDBACK,
 })
 _UNRESOLVED_KEYWORDS: Final = (
     "undefined",
@@ -107,6 +108,36 @@ def _validate_arithmetic(expression: str) -> None:
     except (SyntaxError, RecursionError) as exc:
         msg = "Invalid arithmetic expression; check operands and operators."
         raise AutomationError(msg) from exc
+
+
+def _validate_variable_bindings(
+    variables: dict[str, str] | None,
+) -> list[tuple[str, str]]:
+    """Validate optional variable/constant bindings before sending UI input."""
+    if not variables:
+        return []
+    bindings: list[tuple[str, str]] = []
+    forbidden_name = set("=[]()+-*/^\r\n'\"")
+    forbidden_val = set("=\r\n")
+    for raw_name, raw_val in variables.items():
+        clean_name = raw_name.strip()
+        clean_val = raw_val.strip()
+        if (
+            not clean_name
+            or not clean_val
+            or any(ch in forbidden_name for ch in clean_name)
+            or any(ch in forbidden_val for ch in clean_val)
+        ):
+            msg = (
+                "Invalid calculator variable bindings; provide non-empty names "
+                "and expressions without assignment operators."
+            )
+            raise AutomationError(msg)
+        stmt = f"{clean_name} = {clean_val}"
+        _validate_delimiters(stmt)
+        _validate_arithmetic(stmt)
+        bindings.append((clean_name, stmt))
+    return bindings
 
 
 def _find_calculator_toggle(snapshot: Snapshot) -> Control:
@@ -265,8 +296,25 @@ def _find_table_formula_edit(snapshot: Snapshot, table_ctrl: Control) -> Control
 
 def _is_committed_formula_item(item_name: str, calc_name: str) -> bool:
     clean = _strip_bidi(item_name)
-    lhs, sep, _rhs = clean.partition("=")
-    return bool(sep and lhs.strip() == calc_name)
+    lhs, sep, rhs = clean.partition("=")
+    return bool(sep and lhs.strip() == calc_name and rhs.strip())
+
+
+def _empty_placeholder_names(
+    controls: list[Control],
+    table_ctrl: Control | None,
+) -> list[str]:
+    names: list[str] = []
+    for ctrl in controls:
+        if not ctrl.visible or ctrl.control_type != "DataItem":
+            continue
+        if table_ctrl is not None and not _is_inside_bounds(ctrl, table_ctrl):
+            continue
+        clean = _strip_bidi(ctrl.name)
+        lhs, sep, rhs = clean.partition("=")
+        if sep and not rhs.strip() and lhs.strip():
+            names.append(lhs.strip())
+    return names
 
 
 def _classify_feedback(feedback_text: str) -> CalculationStatus | None:
@@ -342,6 +390,7 @@ def _submit_calc_entry(
         and _is_inside_bounds(c, table_ctrl)
         and _is_committed_formula_item(c.name, calc_name)
     )
+    before_placeholders = set(_empty_placeholder_names(snapshot.controls, table_ctrl))
     _activate_calc_button(app, request.handle, add_btn)
 
     after_add = app.snapshot(request.handle, depth=24, limit=10_000)
@@ -378,6 +427,23 @@ def _submit_calc_entry(
             unit=request.unit,
             status=feedback_err,
             detail=f"Capstone reported '{feedback}' for calculation '{calc_name}'.",
+            verified=False,
+        )
+
+    new_placeholders = [
+        name for name in _empty_placeholder_names(post.controls, post_table)
+        if name not in before_placeholders and name != calc_name
+    ]
+    if feedback.strip().lower() == _AWAITING_VAR_FEEDBACK and new_placeholders:
+        return CreateCalculationResult(
+            calculation_name=calc_name,
+            expression=raw_expr,
+            unit=request.unit,
+            status="unresolved_variable",
+            detail=(
+                f"Capstone reported '{feedback}' for calculation '{calc_name}' "
+                f"(undefined variables: {', '.join(new_placeholders)})."
+            ),
             verified=False,
         )
 
@@ -428,14 +494,116 @@ def _submit_calc_entry(
     )
 
 
-def _restore_calculator(app: Capstone, handle: int, *, failing: bool) -> None:
+def _restore_calculator(
+    app: Capstone,
+    handle: int,
+    *,
+    failing: bool,
+    snapshot: Snapshot | None = None,
+) -> None:
     try:
-        fresh = app.snapshot(handle, depth=16, limit=10_000)
+        fresh = snapshot or app.snapshot(handle, depth=16, limit=10_000)
         toggle = _find_calculator_toggle(fresh)
         app.click(handle, toggle.ref, allow_foreground=True)
     except Exception:
         if not failing:
             raise
+
+
+def _submit_calc_entry_with_bindings(
+    app: Capstone,
+    request: CreateCalculationRequest,
+    snapshot: Snapshot,
+    entry_controls: tuple[Control, Control, Control],
+    bindings: list[tuple[str, str]],
+) -> CreateCalculationResult:
+    raw_expr = request.expression.strip()
+    calc_name = _parse_calculation_name(raw_expr)
+    cur_snap = snapshot
+    cur_entry: tuple[Control, Control, Control] | None = entry_controls
+    for var_name, stmt in bindings:
+        if cur_entry is None:
+            msg = "CalcEntryWidget became unavailable during variable registration."
+            raise AutomationError(msg)
+        var_req = CreateCalculationRequest(
+            expression=stmt,
+            handle=request.handle,
+            allow_foreground=True,
+            keep_open=True,
+        )
+        var_res = _submit_calc_entry(app, var_req, cur_snap, cur_entry)
+        if var_res.status != "valid" or not var_res.verified:
+            return CreateCalculationResult(
+                calculation_name=calc_name,
+                expression=raw_expr,
+                unit=request.unit,
+                status=var_res.status,
+                detail=f"Variable binding '{var_name}' failed: {var_res.detail}",
+                verified=False,
+            )
+        cur_snap = app.snapshot(request.handle, depth=24, limit=10_000)
+        cur_entry = _find_calc_entry_controls(cur_snap)
+    if cur_entry is None:
+        msg = "CalcEntryWidget became unavailable after variable registration."
+        raise AutomationError(msg)
+    return _submit_calc_entry(app, request, cur_snap, cur_entry)
+
+
+def _verify_legacy_submission(
+    post: Snapshot,
+    raw_expr: str,
+    calc_name: str,
+    unit: str | None,
+) -> CreateCalculationResult:
+    """Verify legacy FormulaEditor submission if feedback or committed row exists."""
+    feedback = next(
+        (
+            c.name.strip() for c in post.controls
+            if c.visible
+            and (
+                c.automation_id.endswith(CALC_FEEDBACK_SUFFIX)
+                or "calcfeedback" in c.automation_id.lower()
+            )
+        ),
+        "",
+    )
+    feedback_err = _classify_feedback(feedback)
+    if feedback_err is not None:
+        return CreateCalculationResult(
+            calculation_name=calc_name,
+            expression=raw_expr,
+            unit=unit,
+            status=feedback_err,
+            detail=f"Capstone reported '{feedback}' for calculation '{calc_name}'.",
+            verified=False,
+        )
+    committed = [
+        c for c in post.controls
+        if c.visible
+        and c.control_type == "DataItem"
+        and _is_committed_formula_item(c.name, calc_name)
+    ]
+    if committed:
+        return CreateCalculationResult(
+            calculation_name=calc_name,
+            expression=raw_expr,
+            unit=unit,
+            status="valid",
+            detail=f"Calculation '{calc_name}' committed and verified.",
+            verified=True,
+        )
+    return CreateCalculationResult(
+        calculation_name=calc_name,
+        expression=raw_expr,
+        unit=unit,
+        status="failed",
+        detail=(
+            f"Calculation '{calc_name}' was submitted, but registration and "
+            "syntax validity could not be verified from Capstone. Inspect the "
+            "Calculator before using this expression."
+        ),
+        verified=False,
+    )
 
 
 def _write_unit(app: Capstone, handle: int, unit: str) -> None:
@@ -463,9 +631,7 @@ def create_calculation(
 
     _validate_delimiters(raw_expr)
     _validate_arithmetic(raw_expr)
-    if request.variables:
-        msg = "Calculator variable bindings are not implemented; no input was sent."
-        raise AutomationError(msg)
+    bindings = _validate_variable_bindings(request.variables)
 
     calc_name = _parse_calculation_name(raw_expr)
 
@@ -480,6 +646,7 @@ def create_calculation(
         app.click(request.handle, toggle_ctrl.ref, allow_foreground=True)
         opened_by_tool = True
 
+    post_snap: Snapshot | None = None
     try:
         if opened_by_tool:
             snapshot = app.snapshot(request.handle, depth=24, limit=10_000)
@@ -491,8 +658,17 @@ def create_calculation(
         except AutomationError:
             calc_entry = _find_calc_entry_controls(snapshot)
             if calc_entry is not None:
-                return _submit_calc_entry(app, request, snapshot, calc_entry)
+                return _submit_calc_entry_with_bindings(
+                    app, request, snapshot, calc_entry, bindings,
+                )
             raise
+
+        if bindings:
+            msg = (
+                "Legacy formula editor does not support calculator variable "
+                "bindings; no input was sent."
+            )
+            raise AutomationError(msg)
 
         # 3. Enter formula
         _set_editor_value(app, request.handle, formula_ctrl, raw_expr)
@@ -505,26 +681,15 @@ def create_calculation(
         app.keys(request.handle, "{ENTER}")
 
         # 5. Status check
-        status: CalculationStatus = "failed"
-        detail = (
-            f"Calculation '{calc_name}' was submitted, but registration and "
-            "syntax validity could not be verified from Capstone. Inspect the "
-            "Calculator before using this expression."
-        )
-        verified = False
-
-        return CreateCalculationResult(
-            calculation_name=calc_name,
-            expression=raw_expr,
-            unit=request.unit,
-            status=status,
-            detail=detail,
-            verified=verified,
-        )
+        post_snap = app.snapshot(request.handle, depth=24, limit=10_000)
+        return _verify_legacy_submission(post_snap, raw_expr, calc_name, request.unit)
 
     finally:
         # 6. Lifecycle restore: close panel if we opened it and keep_open is False
         if opened_by_tool and not request.keep_open:
             _restore_calculator(
-                app, request.handle, failing=sys.exception() is not None,
+                app,
+                request.handle,
+                failing=sys.exception() is not None,
+                snapshot=post_snap,
             )

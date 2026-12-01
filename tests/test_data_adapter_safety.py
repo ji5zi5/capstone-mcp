@@ -183,3 +183,21 @@ def test_live_run_selection_is_not_fabricated() -> None:
     with pytest.raises(ValueError, match="specific run"):
         _ = adapter.get_series("index", "Voltage", run_id="Run #1")
     session.read_live_inventory.assert_not_called()
+
+
+def test_live_pairs_synchronized_channels_and_rejects_mismatched_timestamps() -> None:
+    adapter, session = _live_adapter()
+    clock = TelemetryClock(clock_id="sync", unit="seconds", origin="run-start")
+    session.telemetry.push_sample("v1", 1.0, timestamp=0.1, clock=clock)
+    session.telemetry.push_sample("v1", 2.0, timestamp=0.2, clock=clock)
+    session.telemetry.push_sample("v2", 10.0, timestamp=0.1, clock=clock)
+    session.telemetry.push_sample("v2", 20.0, timestamp=0.2, clock=clock)
+
+    paired = adapter.get_series("Voltage", "Voltage 2")
+    assert paired.x.values == [1.0, 2.0]
+    assert paired.y.values == [10.0, 20.0]
+    assert paired.metadata["x_basis"] == "matched_channel_timestamps"
+
+    session.telemetry.push_sample("v2", 30.0, timestamp=0.3, clock=clock)
+    with pytest.raises(ValueError, match="paired measurements"):
+        _ = adapter.get_series("Voltage", "Voltage 2")

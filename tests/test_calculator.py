@@ -61,10 +61,24 @@ def test_incomplete_arithmetic_never_opens_the_calculator(expression: str) -> No
     app.snapshot.assert_not_called()
 
 
-def test_unimplemented_variable_bindings_are_rejected_before_ui_input() -> None:
+@pytest.mark.parametrize(
+    "bad_vars",
+    [
+        {"": "2"},
+        {"m=1": "2"},
+        {"m": "2=3"},
+        {"m": "(1 + 2"},
+        {"m": ""},
+    ],
+)
+def test_invalid_variable_bindings_are_rejected_before_ui_input(
+    bad_vars: dict[str, str],
+) -> None:
     app = MagicMock(spec=Capstone)
-    with pytest.raises(AutomationError, match="variable bindings"):
-        _ = create_calculation(app, CreateCalculationRequest(expression="p = m*v", variables={"m": "Mass"}))
+    with pytest.raises(AutomationError):
+        _ = create_calculation(
+            app, CreateCalculationRequest(expression="p = m*v", variables=bad_vars),
+        )
     app.snapshot.assert_not_called()
 
 
@@ -387,3 +401,189 @@ def test_create_calculation_calc_entry_widget_classifies_feedback(
     assert result.status == expected_status
     assert result.verified is False
     assert feedback in result.detail
+
+
+def test_create_calculation_registers_variables_before_formula_on_calc_entry_widget() -> None:
+    app = Capstone()
+    mock_window = Window(
+        handle=100, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=1200, bottom=900),
+    )
+    app.windows = MagicMock(return_value=[mock_window])
+    committed_rows: list[tuple[str, str]] = []
+    submitted: list[str] = []
+
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 1
+    add_node = MagicMock()
+    accept_node = MagicMock()
+    edit_node = MagicMock()
+    edit_open = False
+
+    def on_add() -> None:
+        nonlocal edit_open
+        edit_open = True
+
+    def on_set_val(value: str) -> None:
+        submitted.append(value)
+
+    def on_accept() -> None:
+        nonlocal edit_open
+        edit_open = False
+        lhs, _, rhs = submitted[-1].partition("=")
+        committed_rows.append((f"\u200e{lhs.strip()}\u200e= {rhs.strip()}", "units"))
+
+    add_node.iface_invoke.Invoke.side_effect = on_add
+    edit_node.iface_value.SetValue.side_effect = on_set_val
+    accept_node.iface_invoke.Invoke.side_effect = on_accept
+
+    mapping = {
+        "ref:calc_btn": toggle_node,
+        "ref:add_calc": add_node,
+        "ref:accept_calc": accept_node,
+        "ref:row_edit": edit_node,
+    }
+    app.control = MagicMock(side_effect=mapping.__getitem__)
+    app.snapshot = lambda *_args, **_kwargs: Snapshot(
+        window=mock_window,
+        controls=_calc_entry_controls(
+            edit_open=edit_open,
+            feedback=(
+                "Calculation variable awaiting definition."
+                if edit_open
+                else "Expression empty"
+            ),
+            rows=committed_rows,
+        ),
+        truncated=False,
+    )
+
+    result = create_calculation(
+        app,
+        CreateCalculationRequest(
+            handle=100,
+            expression="p = m * v",
+            variables={"m": "2", "v": "3"},
+        ),
+    )
+    assert submitted == ["m = 2", "v = 3", "p = m * v"]
+    assert result.calculation_name == "p"
+    assert result.status == "valid"
+    assert result.verified is True
+
+
+def test_create_calculation_detects_awaiting_definition_placeholder_after_accept() -> None:
+    app = Capstone()
+    mock_window = Window(
+        handle=100, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=1200, bottom=900),
+    )
+    app.windows = MagicMock(return_value=[mock_window])
+    step = 0
+
+    def mock_snapshot(*_args: object, **_kwargs: object) -> Snapshot:
+        nonlocal step
+        step += 1
+        if step == 1:
+            ctrls = _calc_entry_controls(edit_open=False, rows=[])
+        elif step in (2, 3):
+            ctrls = _calc_entry_controls(
+                edit_open=True,
+                feedback="Calculation variable awaiting definition.",
+            )
+        else:
+            ctrls = _calc_entry_controls(
+                edit_open=False,
+                feedback="Calculation variable awaiting definition.",
+                rows=[("\u200ep\u200e= m * x", "units"), ("\u200ex\u200e=", "")],
+            )
+        return Snapshot(window=mock_window, controls=ctrls, truncated=False)
+
+    app.snapshot = mock_snapshot
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 1
+    nodes = {"ref:calc_btn": toggle_node}
+    app.control = MagicMock(side_effect=lambda ref: nodes.get(ref, MagicMock()))
+
+    result = create_calculation(
+        app, CreateCalculationRequest(handle=100, expression="p = m * x"),
+    )
+    assert result.status == "unresolved_variable"
+    assert result.verified is False
+    assert "x" in result.detail
+
+
+def test_legacy_editor_rejects_variable_bindings() -> None:
+    app = Capstone()
+    mock_window = Window(
+        handle=100, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=1000, bottom=800),
+    )
+    calc_toggle = Control(
+        ref="ref:calc_btn", parent=None, name="Calculator",
+        control_type="CheckBox", automation_id="Palette.ObjNameCalculator",
+        enabled=True, visible=True,
+        bounds=Bounds(left=10, top=100, right=50, bottom=140),
+    )
+    formula_edit = _editor("ref:edit_formula", "Formula")
+    app.snapshot = MagicMock(
+        return_value=Snapshot(
+            window=mock_window,
+            controls=[calc_toggle, formula_edit],
+            truncated=False,
+        ),
+    )
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 1
+    app.control = MagicMock(return_value=toggle_node)
+
+    with pytest.raises(AutomationError, match="variable bindings"):
+        _ = create_calculation(
+            app,
+            CreateCalculationRequest(
+                handle=100,
+                expression="p = m * v",
+                variables={"m": "2"},
+            ),
+        )
+
+
+def test_legacy_editor_verifies_when_committed_row_appears() -> None:
+    app = Capstone()
+    mock_window = Window(
+        handle=100, title="Capstone", process_id=1,
+        bounds=Bounds(left=0, top=0, right=1000, bottom=800),
+    )
+    calc_toggle = Control(
+        ref="ref:calc_btn", parent=None, name="Calculator",
+        control_type="CheckBox", automation_id="Palette.ObjNameCalculator",
+        enabled=True, visible=True,
+        bounds=Bounds(left=10, top=100, right=50, bottom=140),
+    )
+    formula_edit = _editor("ref:edit_formula", "Calculation Formula")
+    committed_row = Control(
+        ref="ref:row0", parent=None, name="\u200ev\u200e= 2 * 3",
+        control_type="DataItem", automation_id="",
+        enabled=True, visible=True,
+        bounds=Bounds(left=100, top=150, right=280, bottom=180),
+    )
+    step = 0
+
+    def mock_snapshot(*_args: object, **_kwargs: object) -> Snapshot:
+        nonlocal step
+        step += 1
+        controls = [calc_toggle, formula_edit]
+        if step >= 2:
+            controls.append(committed_row)
+        return Snapshot(window=mock_window, controls=controls, truncated=False)
+
+    app.snapshot = mock_snapshot
+    app.keys = MagicMock()
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 1
+    nodes = {"ref:calc_btn": toggle_node}
+    app.control = MagicMock(side_effect=lambda ref: nodes.get(ref, MagicMock()))
+
+    result = create_calculation(app, CreateCalculationRequest(handle=100, expression="v = 2 * 3"))
+    assert result.status == "valid"
+    assert result.verified is True

@@ -45,6 +45,13 @@ DELTA_KEYWORDS: Final = (
     "crosshair",
     "\u0394",
 )
+SCALE_TO_FIT_KEYWORDS: Final = (
+    "scale to fit",
+    "autoscale",
+    "propautoscale",
+    "auto scale",
+    "fit",
+)
 
 MEAN_RE: Final = re.compile(
     r"(?:\bmean|\bavg|\baverage)\s*[:=]\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)",
@@ -164,6 +171,9 @@ def _find_toolbar_button(
 
     msg = f"Graph toolbar button matching {keywords} not found."
     raise AutomationError(msg)
+
+
+find_toolbar_button = _find_toolbar_button
 
 
 def _observed_toggle(app: Capstone, button: Control, *, visible: bool) -> bool | None:

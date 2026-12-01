@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Any, Final, override
+from typing import TYPE_CHECKING, Any, Final, Literal, override
 from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml.common import DefusedXmlException
@@ -25,6 +26,7 @@ from capstone_mcp.graphs.models import (
     FitMetric,
     FitParameter,
     GraphAnalysisReport,
+    GraphAxisScale,
     GraphInput,
     GraphInputProvenance,
     GraphSeries,
@@ -63,6 +65,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+NULL_MEAS_ID: Final = "{00000000-0000-0000-0000-000000000000}"
 MAX_GRAPH_XML_BYTES: Final = 8 * 1024 * 1024
 MAX_GRAPH_XML_NODES: Final = 100_000
 FIT_ERROR_STATUS_FAILED: Final = 10
@@ -101,6 +104,18 @@ def _integer(raw: str, *, context: str) -> int:
     except ValueError as exc:
         msg = f"Graph clipboard XML field {context!r} is not an integer: {raw!r}."
         raise GraphStateError(msg) from exc
+
+
+def _finite_float(raw: str, *, context: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        msg = f"Graph clipboard XML field {context!r} is not numeric: {raw!r}."
+        raise GraphStateError(msg) from exc
+    if not math.isfinite(value):
+        msg = f"Graph clipboard XML field {context!r} is non-finite: {raw!r}."
+        raise GraphStateError(msg)
+    return value
 
 
 def _flag(raw: str, *, context: str) -> bool:
@@ -261,6 +276,90 @@ def _graph_series(element: Element) -> GraphSeries:
     )
 
 
+def _axis_scale(axis: Element, *, role: Literal["x", "y"]) -> GraphAxisScale:
+    controllers = [
+        child for child in axis if child.tag == "ZLinearAxisScaleValueController"
+    ]
+    if len(controllers) != 1:
+        msg = "ZLinearAxis must contain one ZLinearAxisScaleValueController."
+        raise GraphStateError(msg)
+    controller = controllers[0]
+    min_value = _finite_float(
+        _required(controller, "ZLASVCMinimumUnitValue"),
+        context="ZLinearAxisScaleValueController.ZLASVCMinimumUnitValue",
+    )
+    max_value = _finite_float(
+        _required(controller, "ZLASVCMaximumUnitValue"),
+        context="ZLinearAxisScaleValueController.ZLASVCMaximumUnitValue",
+    )
+    lock_raw = controller.get("ZLASVCLockEndPoints")
+    locked = (
+        _flag(lock_raw, context="ZLinearAxisScaleValueController.ZLASVCLockEndPoints")
+        if lock_raw is not None
+        else False
+    )
+    unit_range_raw = controller.get("ZLASVCUnitRange")
+    unit_range = (
+        _finite_float(
+            unit_range_raw,
+            context="ZLinearAxisScaleValueController.ZLASVCUnitRange",
+        )
+        if unit_range_raw is not None
+        else None
+    )
+    major_raw = controller.get("ZLASVCMajorDivisionSize")
+    major_division_size = (
+        _finite_float(
+            major_raw,
+            context="ZLinearAxisScaleValueController.ZLASVCMajorDivisionSize",
+        )
+        if major_raw is not None
+        else None
+    )
+    minor_raw = controller.get("ZLASVCNumberOfMinorDivisions")
+    minor_division_count = (
+        _integer(
+            minor_raw,
+            context="ZLinearAxisScaleValueController.ZLASVCNumberOfMinorDivisions",
+        )
+        if minor_raw is not None
+        else None
+    )
+    bindings = [
+        _graph_input(child)
+        for child in axis
+        if child.tag == "BundleInput"
+        and child.get("BundleMeasID") not in (None, "", NULL_MEAS_ID)
+    ]
+    return GraphAxisScale(
+        axis_role=role,
+        min_value=min_value,
+        max_value=max_value,
+        locked=locked,
+        unit_range=unit_range,
+        major_division_size=major_division_size,
+        minor_division_count=minor_division_count,
+        bindings=bindings,
+    )
+
+
+def _parse_graph_axes(graph: Element) -> list[GraphAxisScale]:
+    axes: list[GraphAxisScale] = []
+    for plot_area in graph.findall(".//ZPlotArea"):
+        axes.extend(
+            _axis_scale(child, role="x")
+            for child in plot_area
+            if child.tag == "ZLinearAxis"
+        )
+        axes.extend(
+            _axis_scale(child, role="y")
+            for child in plot_area.findall(
+                "./ZPlotAreaRenderSet/ZRenderSet/ZLinearAxis",
+            )
+        )
+    return axes
+
+
 def parse_graph_xml(payload: bytes) -> GraphState:
     """Parse one native graph clipboard payload without deriving new results."""
     if len(payload) > MAX_GRAPH_XML_BYTES:
@@ -311,6 +410,7 @@ def _parse_graph_item(workbook: Element) -> GraphState:
         series=[
             _graph_series(renderer) for renderer in graph.iter("ZRSIndividualRenederer")
         ],
+        axes=_parse_graph_axes(graph),
     )
 
 

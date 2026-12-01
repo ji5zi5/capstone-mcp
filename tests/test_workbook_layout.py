@@ -361,3 +361,39 @@ def test_set_page_layout_four_grid_with_page_selection_success() -> None:
     assert result.verified is False
     page2_node.iface_selection_item.Select.assert_called_once()
     app.click.assert_called_once_with(100, "ref:grid4", allow_foreground=True)
+
+
+def test_set_page_layout_verifies_when_template_becomes_checked() -> None:
+    app = Capstone()
+    mock_win = _make_window()
+
+    template_btn = Control(
+        ref="ref:tpl_2v", parent=None, name="Two Vertical Displays",
+        control_type="Button", automation_id="TemplateTwoVertical",
+        enabled=True, visible=True,
+        bounds=Bounds(left=100, top=100, right=200, bottom=180),
+    )
+    app.snapshot = MagicMock(return_value=Snapshot(
+        window=mock_win,
+        controls=[template_btn],
+        truncated=False,
+    ))
+    toggle_node = MagicMock()
+    toggle_node.iface_toggle.ToggleState = 0
+    app.control = MagicMock(return_value=toggle_node)
+
+    def _on_click(*_args: object, **_kwargs: object) -> None:
+        toggle_node.iface_toggle.ToggleState = 1
+
+    app.click = MagicMock(side_effect=_on_click)
+
+    display_res = manage_display(
+        app,
+        DisplayRequest(
+            action=DisplayAction.SET_PAGE_LAYOUT,
+            set_page_layout=SetPageLayoutRequest(handle=100, layout="two_vertical"),
+        ),
+    )
+    assert isinstance(display_res.set_page_layout, SetPageLayoutResult)
+    assert display_res.set_page_layout.verified is True
+    assert "verified" in display_res.set_page_layout.detail

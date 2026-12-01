@@ -7,7 +7,12 @@ import math
 from typing import TYPE_CHECKING, Any, Final
 
 from capstone_mcp.numerics import fit_linear_series, fit_polynomial_series
-from capstone_mcp.recipes.base import ExperimentRecipe, RecipePhaseResult
+from capstone_mcp.recipes.base import (
+    ExperimentRecipe,
+    RecipePhaseResult,
+    acquire_paired_from_source,
+    default_recipe_setup,
+)
 
 if TYPE_CHECKING:
     from capstone_mcp.desktop import Capstone
@@ -117,12 +122,11 @@ class NewtonSecondLawRecipe(ExperimentRecipe):
         parameters: dict[str, Any] | None = None,
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
-        """Report that automatic hardware configuration is not implemented."""
-        del parameters, app
-        return RecipePhaseResult(
-            phase="setup",
-            status="failed",
-            message=(
+        """Validate dataset/session configuration or report manual setup requirement."""
+        return default_recipe_setup(
+            parameters,
+            app,
+            manual_message=(
                 "Automatic hardware setup is not implemented. Configure the track "
                 "and motion/force sensors manually and supply recorded samples."
             ),
@@ -134,7 +138,6 @@ class NewtonSecondLawRecipe(ExperimentRecipe):
         app: Capstone | None = None,
     ) -> RecipePhaseResult:
         """Validate caller-supplied force/acceleration or position/time arrays."""
-        del app
         params = parameters or {}
         if "forces_n" in params and "accelerations_mps2" in params:
             forces = [float(f) for f in params["forces_n"]]
@@ -168,6 +171,23 @@ class NewtonSecondLawRecipe(ExperimentRecipe):
                 message=f"Accepted {len(times)} position-time samples.",
                 details={"data": {"times_s": times, "positions_m": pos}},
             )
+        kinematic_mode = str(params.get("analysis_mode", "")).lower() == "kinematics"
+        sourced = acquire_paired_from_source(
+            params,
+            app,
+            axis_hints=(
+                (("time", "시간"), ("position", "위치"))
+                if kinematic_mode
+                else (("acceleration", "가속도"), ("force", "힘"))
+            ),
+            target_keys=(
+                ("times_s", "positions_m")
+                if kinematic_mode
+                else ("accelerations_mps2", "forces_n")
+            ),
+        )
+        if sourced is not None:
+            return sourced
         return RecipePhaseResult(
             phase="acquire",
             status="failed",

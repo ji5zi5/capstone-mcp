@@ -14,6 +14,7 @@ from capstone_mcp.instruments import (
     KeepSampleRequest,
     KeepSampleResult,
     SetRecordingConditionRequest,
+    SetRecordingConditionResult,
     SetSamplingModeRequest,
     SetSamplingModeResult,
     manage_instrument,
@@ -306,3 +307,239 @@ def test_keep_sample_success_with_value_entry(monkeypatch: pytest.MonkeyPatch) -
     app.click.assert_called_once_with(100, "ref:keep_btn", allow_foreground=True)
     val_node.iface_value.SetValue.assert_called_once_with("0.25")
     app.keys.assert_called_once_with(100, "{ENTER}", allow_foreground=True)
+
+
+def test_recording_condition_newline_button_and_readback_verified() -> None:
+    app = Capstone()
+    mock_win = _make_window()
+
+    opt_btn = Control(
+        ref="ref:opts",
+        parent=None,
+        name="Recording\nConditions",
+        control_type="Button",
+        automation_id="WorkbookPage.ControlBar.OptionsContainer.OptionsButton",
+        enabled=True,
+        visible=True,
+        bounds=Bounds(left=10, top=800, right=90, bottom=840),
+    )
+    start_type = Control(
+        ref="ref:start_type",
+        parent=None,
+        name="Start Condition Type",
+        control_type="ComboBox",
+        automation_id="StartConditionType",
+        enabled=True,
+        visible=True,
+        bounds=Bounds(left=100, top=400, right=220, bottom=430),
+    )
+    start_thr = Control(
+        ref="ref:start_thr",
+        parent=None,
+        name="Start Threshold",
+        control_type="Edit",
+        automation_id="StartConditionThreshold",
+        enabled=True,
+        visible=True,
+        bounds=Bounds(left=230, top=400, right=310, bottom=430),
+    )
+
+    drawer_open = False
+    state_type = ""
+    state_thr = ""
+
+    opt_node = MagicMock()
+    opt_node.iface_toggle.ToggleState = 0
+
+    type_node = MagicMock()
+    type_node.item_texts.return_value = ["None", "Time"]
+    type_node.selected_text.side_effect = lambda: state_type
+
+    def _select_type(val: str) -> None:
+        nonlocal state_type
+        state_type = val
+
+    type_node.select.side_effect = _select_type
+
+    thr_node = MagicMock()
+
+    def _set_thr(val: str) -> None:
+        nonlocal state_thr
+        state_thr = val
+        thr_node.iface_value.Value = val
+
+    thr_node.iface_value.SetValue.side_effect = _set_thr
+    thr_node.iface_value.Value = ""
+
+    def _click(_h: int, ref: str, *, allow_foreground: bool) -> None:
+        del allow_foreground
+        nonlocal drawer_open
+        if ref == "ref:opts":
+            drawer_open = not drawer_open
+            opt_node.iface_toggle.ToggleState = 1 if drawer_open else 0
+
+    app.click = MagicMock(side_effect=_click)
+    app.snapshot = lambda *_args, **_kwargs: Snapshot(
+        window=mock_win,
+        controls=(
+            [opt_btn, start_type, start_thr] if drawer_open else [opt_btn]
+        ),
+        truncated=False,
+    )
+    app.control = MagicMock(
+        side_effect=lambda ref: {
+            "ref:opts": opt_node,
+            "ref:start_type": type_node,
+            "ref:start_thr": thr_node,
+        }[ref],
+    )
+
+    res = manage_instrument(
+        app,
+        InstrumentRequest(
+            action=InstrumentAction.SET_RECORDING_CONDITION,
+            set_recording_condition=SetRecordingConditionRequest(
+                handle=100,
+                start_condition=ConditionSpec(condition_type="time", threshold=2.5),
+            ),
+        ),
+    )
+    assert isinstance(res.set_recording_condition, SetRecordingConditionResult)
+    assert res.set_recording_condition.verified is True
+    assert state_thr == "2.5"
+
+
+def test_sampling_mode_popup_button_switches_and_verifies() -> None:
+    app = Capstone()
+    mock_win = _make_window()
+    current_label = "Continuous Mode"
+    popup_open = False
+
+    def _make_snap(*_args: object, **_kwargs: object) -> Snapshot:
+        controls = [
+            Control(
+                ref="ref:sm_btn",
+                parent=None,
+                name=current_label,
+                control_type="Button",
+                automation_id="WorkbookPage.ControlBar.RecordContainer.SamplingModesButton",
+                enabled=True,
+                visible=True,
+                bounds=Bounds(left=120, top=800, right=240, bottom=835),
+            ),
+        ]
+        if popup_open:
+            controls.extend([
+                Control(
+                    ref="ref:menu_cont",
+                    parent=None,
+                    name="Continuous Mode",
+                    control_type="MenuItem",
+                    automation_id="",
+                    enabled=True,
+                    visible=True,
+                    bounds=Bounds(left=120, top=740, right=240, bottom=765),
+                ),
+                Control(
+                    ref="ref:menu_keep",
+                    parent=None,
+                    name="Keep Mode",
+                    control_type="MenuItem",
+                    automation_id="",
+                    enabled=True,
+                    visible=True,
+                    bounds=Bounds(left=120, top=766, right=240, bottom=795),
+                ),
+            ])
+        return Snapshot(window=mock_win, controls=controls, truncated=False)
+
+    def _click(_h: int, ref: str, *, allow_foreground: bool) -> None:
+        del allow_foreground
+        nonlocal current_label, popup_open
+        if ref == "ref:sm_btn":
+            popup_open = True
+        elif ref == "ref:menu_keep":
+            current_label = "Keep Mode"
+            popup_open = False
+
+    app.windows = MagicMock(return_value=[mock_win])
+    app.snapshot = _make_snap
+    app.click = MagicMock(side_effect=_click)
+    app.control = MagicMock(return_value=MagicMock())
+
+    res = manage_instrument(
+        app,
+        InstrumentRequest(
+            action=InstrumentAction.SET_SAMPLING_MODE,
+            set_sampling_mode=SetSamplingModeRequest(handle=100, mode="keep_sample"),
+        ),
+    )
+    assert res.set_sampling_mode is not None
+    assert res.set_sampling_mode.previous_mode == "continuous"
+    assert res.set_sampling_mode.verified is True
+
+    already = manage_instrument(
+        app,
+        InstrumentRequest(
+            action=InstrumentAction.SET_SAMPLING_MODE,
+            set_sampling_mode=SetSamplingModeRequest(handle=100, mode="keep_sample"),
+        ),
+    )
+    assert already.set_sampling_mode is not None
+    assert already.set_sampling_mode.verified is True
+
+
+def test_keep_sample_verifies_when_sample_row_appears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "capstone_mcp.instruments.triggers.observe_recording",
+        MagicMock(return_value=(MagicMock(recording=True), "record")),
+    )
+    app = Capstone()
+    mock_win = _make_window()
+    keep_btn = Control(
+        ref="ref:keep_btn", parent=None, name="Keep Sample", control_type="Button",
+        automation_id="ControlBar.KeepSampleButton", enabled=True, visible=True,
+        bounds=Bounds(left=50, top=800, right=150, bottom=830),
+    )
+    val_edit = Control(
+        ref="ref:val_edit", parent=None, name="Position Value", control_type="Edit",
+        automation_id="SampleValueEdit", enabled=True, visible=True,
+        bounds=Bounds(left=300, top=400, right=400, bottom=430),
+    )
+    committed = False
+
+    def _keys(_h: int, keys: str, *, allow_foreground: bool = True) -> None:
+        del allow_foreground
+        nonlocal committed
+        if keys == "{ENTER}":
+            committed = True
+
+    def _snap(*_args: object, **_kwargs: object) -> Snapshot:
+        ctrls = [keep_btn, val_edit]
+        if committed:
+            ctrls.append(
+                Control(
+                    ref="ref:row_val", parent=None, name="0.25",
+                    control_type="DataItem", automation_id="", enabled=True,
+                    visible=True, bounds=Bounds(left=300, top=200, right=380, bottom=225),
+                ),
+            )
+        return Snapshot(window=mock_win, controls=ctrls, truncated=False)
+
+    app.snapshot = _snap
+    app.click = MagicMock()
+    app.keys = MagicMock(side_effect=_keys)
+    app.control = MagicMock(return_value=MagicMock())
+
+    res = manage_instrument(
+        app,
+        InstrumentRequest(
+            action=InstrumentAction.KEEP_SAMPLE,
+            keep_sample=KeepSampleRequest(handle=100, value=0.25, variable_name="Position"),
+        ),
+    )
+    assert res.keep_sample is not None
+    assert res.keep_sample.sample_retained is True
+    assert res.keep_sample.verified is True
